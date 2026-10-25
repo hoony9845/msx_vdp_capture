@@ -1,0 +1,144 @@
+# MSX VDP 캡쳐 카트리지 (RP2350B)
+
+MSX1 / MSX2 / MSX2+ / turbo R의 **실행 중인 화면을 PNG 스크린샷이나 AVI 동영상으로 SD 카드에 저장**하는 카트리지.
+버튼 두 개(SHOT, REC)와 상태 LED 세 개가 있다.
+
+MSX 슬롯에는 영상 신호가 없다. 그래서 이 카트리지는 CPU가 VDP 포트(98h–9Bh)에 보내는 I/O를 **엿들어서**
+RP2350 안에 MSX의 VDP(V9958 호환, V9938/TMS9918 포함)를 똑같이 다시 만들고, 각 줄을 그 줄이 화면에 나갈 때의 레지스터로 그린다.
+버스에는 아무것도 내보내지 않는다. 자세한 원리는 [docs/hardware.md](docs/hardware.md).
+
+- 보드: **Waveshare Core2350B B1/B2** (RP2350B, PSRAM 필요). 참조 설계: msx_v9990 `fab_core2350b`
+- 카트리지 PCB (KiCad 8, JLCPCB 주문용 거버 포함): [hardware/](hardware/README.md)
+- VDP 코어: msx_v9990의 V9968 코어(V9958 상위 호환, openMSX·RTL과 비교 검증됨)를 V9958 호환 모드로 재사용
+
+## 사용법
+
+1. MSX 전원을 끈 상태에서 카트리지를 꽂는다. micro SD 카드(FAT32 또는 exFAT)를 넣는다.
+2. 전원을 켠다. STAT LED(녹색)가 켜지면 준비 완료.
+3. **SHOT** 버튼: 다음 프레임을 `MSXCAP/SHOTnnnn.PNG`로 저장 (저장되면 STAT LED가 잠깐 깜빡임)
+4. **REC** 버튼: 녹화 시작/정지 → `MSXCAP/VIDnnnn.AVI` (녹화 중 REC LED 켜짐, 1GB마다 다음 파일로 이어짐)
+
+설정은 SD 카드의 `MSXCAP/CAPTURE.INI` (처음 켤 때 기본값으로 만들어짐):
+
+| 키 | 기본값 | 설명 |
+|---|---|---|
+| `port` | `98` | VDP 포트 (16진수) |
+| `vdp` | `auto` | `auto` (V9938/V9958, 대부분의 MSX1 소프트웨어도 맞음) / `tms9918` (레지스터 번호 3비트) |
+| `palette` | `auto` | `auto`: 소프트웨어가 팔레트를 쓰기 전까지 TMS9918 색 (MSX1), 이후 팔레트 / `msx2` / `tms` |
+| `width` | `auto` | 동영상 폭: `auto` (녹화 시작 때 512도트 모드면 512, 아니면 256), `256`, `512` |
+| `fps` | `full` | `full` = 매 프레임 (59.92/50.16fps), `half` = 한 프레임 걸러 |
+| `keyframe` | `120` | 키 프레임 간격 (플레이어에서 탐색 단위) |
+| `shot` | `native` | `native` (256/512 × 192/212) / `double` (512 × 384/424, 4:3에 가까움) |
+| `ctrl_port` | `none` | MSX 프로그램에서 제어: `OUT (port),1` = 스크린샷, `OUT (port),2` = 녹화 시작/정지 |
+
+USB(모듈 FFC + Waveshare USB 어댑터)를 연결하면 시리얼 콘솔에서 `shot`, `rec`, `stat` 명령을 쓸 수 있다.
+
+## 출력 형식
+
+- **스크린샷**: PNG, 24비트 RGB, VDP의 실제 해상도 (256×192/212, 512×212, 인터레이스는 ×424). 색은 VDP 팔레트 값 그대로(감마 보정 없음).
+- **동영상**: AVI, **Microsoft RLE8** (`mrle`) + 팔레트 변경 청크, 소리 없음.
+  - 화면 크기 256×212 또는 512×212 (192줄 모드는 위아래 테두리색으로 채워 가운데). 프레임 속도는 VDP와 같다(NTSC 59.92, PAL 50.16).
+  - 키 프레임 사이에 나오는 색이 256색 이하면 **원본과 색까지 똑같다** (YJK/YAE 화면을 빼면 항상). 넘치면 6×7×6 색 큐브로 바꾼다.
+  - 바뀐 부분만 저장하므로 보통 게임 화면은 1–20KB/프레임이다.
+  - ffmpeg, VLC, mpv에서 재생된다. MP4로 바꾸기 (256폭 영상을 도트 그대로 4배 확대):
+    ```sh
+    ffmpeg -i VID0001.AVI -vf "scale=1024:848:flags=neighbor,setsar=1" -c:v libx264 -crf 12 -pix_fmt yuv420p out.mp4
+    ```
+    512폭 영상은 `scale=1024:848`이 가로 2배·세로 4배가 되어 같은 화면비가 나온다.
+  - ffmpeg가 없으면 `python3 tools/avi_decode.py VID0001.AVI frames/`로 PNG 프레임을 뽑을 수 있다.
+
+## 구조
+
+```
+core/        이식 가능한 C (Pico SDK 의존성 없음, PC 테스트와 펌웨어가 공유)
+  v9968*.c     VDP 코어 (msx_v9990에서 가져와 V9958 호환 모드로 사용, 15비트 색 렌더러 추가)
+  geo3d.h      geo3d 자리표시 (이 카트리지에는 없음)
+  snoop.c      I/O 엿듣기 → VDP 상태, 주사 타이밍(CLOCK, /INT 동기), 줄별 레지스터 스냅샷
+  capture.c    스냅샷 → 렌더 → 스크린샷 버퍼 / 동영상 인코더
+  videnc.c     RLE8 프레임 인코더 + 적응형 팔레트
+  avi.c png.c  파일 형식
+firmware/    RP2350 펌웨어 (pico-sdk 2.1, FatFs R0.15a)
+  src/bus.pio    I/O 사이클 스누퍼 (/IORQ마다 A0-A7, D0-D7, /RD, /WR 샘플)
+  src/bus.c      core1: DMA 링버퍼 → snoop, CLOCK 계수(PWM), /INT 동기, 줄 대기열
+  src/main.c     core0: 줄 인터럽트에서 렌더/인코드, 메인 루프에서 버튼·LED·SD
+  src/storage.c  SD 마운트, PNG/AVI 쓰기, PSRAM 프레임 슬롯
+  src/sd_spi.c   SD SPI 드라이버 (DMA)
+host/        PC 도구: replay (트레이스 → PNG/AVI), test_capture (단위 테스트)
+tools/       avi_decode.py, test/ (openMSX 종단 간 테스트)
+hardware/    카트리지 PCB 생성 스크립트, 거버/BOM/CPL
+docs/        하드웨어 문서
+```
+
+## 동작 방식
+
+```
+MSX I/O ─► PIO ─► DMA ─► 32KB 링 ─► core1: snoop_io() ─► VDP 상태 (VRAM 128KB, 레지스터, 커맨드 엔진)
+CLOCK  ─► PWM 계수 ─► core1: 228클럭마다 한 줄 ─► 줄 스냅샷 (레지스터 + 팔레트) ─► 대기열
+/INT   ─► core1: 수직 귀선 위상 맞춤                                        │ SIO FIFO 인터럽트
+                                                                            ▼
+core0 인터럽트: 스냅샷 + 현재 VRAM으로 한 줄 렌더 ─► 스크린샷 버퍼 (PSRAM)
+                                                └► RLE8 인코더 ─► 프레임 슬롯 (PSRAM)
+core0 메인 루프: 슬롯 ─► AVI 파일, 스크린샷 ─► PNG 파일 (FatFs, SPI DMA)
+```
+
+- core1이 줄 경계마다 레지스터를 찍어 두므로, 줄 인터럽트로 레지스터를 바꾸는 화면 분할이 정확히 그 줄에서 바뀐다.
+- 커맨드 엔진은 실제보다 2배 빠르게 돌린다. 소프트웨어가 다음 커맨드 레지스터를 쓰는데 아직 끝나지 않았으면,
+  이벤트 처리를 잠시 멈추고(링버퍼에 쌓아 둠) 남은 일을 먼저 끝낸다.
+- 전체 프로그램이 SRAM에서 돈다(`copy_to_ram`). 플래시가 PSRAM과 QMI를 나눠 쓰기 때문이다.
+- clk_sys 240MHz (1.20V).
+
+## 빌드
+
+툴체인 경로(이 머신 기준):
+
+```sh
+export PICO_SDK_PATH=~/tools/pico/pico-sdk
+export PICO_TOOLCHAIN_PATH=~/tools/pico/toolchain
+export PATH=~/tools/pico/cmake/bin:$PATH
+```
+
+### 펌웨어
+
+```sh
+cmake -S firmware -B build-fw -G Ninja && ninja -C build-fw
+# Waveshare USB 어댑터의 BOOTSEL을 누른 채 연결 → build-fw/msx_vdp_capture.uf2 복사
+```
+
+### PC 테스트
+
+```sh
+cmake -S host -B build-host -G Ninja && ninja -C build-host
+./build-host/test_capture                   # 인코더 왕복, 팔레트/큐브 전환, 프레임 동기 단위 테스트
+tools/test/run_selftest.sh                  # openMSX 종단 간 테스트 (아래)
+```
+
+`run_selftest.sh`는 Z80 테스트 프로그램(SCREEN 5, 커맨드 엔진, 스프라이트, 팔레트 순환, 줄 인터럽트로 스크롤 분할)을
+openMSX(C-BIOS MSX2+)에서 실행하면서 VDP 포트 접근을 **실제 CPU 타이밍과 함께** 기록하고,
+그 기록을 펌웨어와 같은 코드(snoop → capture → videnc/avi/png)로 재생해 openMSX 화면과 도트 단위로 비교한다.
+openMSX 16 설치는 msx_v9990의 `tools/compare/openmsx_env.sh` 머리말 참고.
+
+## 검증 결과 (2026-10-25)
+
+| 항목 | 결과 |
+|---|---|
+| openMSX 종단 간 (줄 인터럽트 분할, 스프라이트, HMMV/LMMV XOR, 팔레트 순환) | 스크린샷 9/9 **도트 단위 일치** |
+| 같은 실행의 AVI (390프레임) | 재생 화면 13/13 프레임 일치, ffmpeg 7.0 디코딩 결과와 우리 디코더 결과 일치 |
+| openMSX C-BIOS MSX1 부팅 화면 (TMS9929 PAL, 팔레트 미설정 → TMS 색, `/INT` 주기로 50Hz 판정) | 스크린샷 5/5 도트 단위 일치 |
+| 인코더 단위 테스트 | 16색/256색 정확, 변경 없는 프레임 2바이트, 오버플로 → 큐브 → 복귀 |
+| 펌웨어 | 경고 없이 빌드, SRAM 사용 476KB / 512KB (코드 포함) |
+| PCB | ERC 0, DRC 0 (회로도 일치 검사 포함), 미연결 0, 자동 배선 100% |
+| **실기** | **미검증** — 아래 "다음 단계" |
+
+## 다음 단계
+
+1. 실기: USB 시리얼 `stat`으로 이벤트 수, `/INT` 동기(resyncs), CLOCK 감지, 링버퍼 최대치 확인
+2. MSX2 BIOS 부팅 화면 스크린샷 → 실제 화면과 비교
+3. 512도트 모드 60fps 녹화 시 core0 부하 측정 (프레임 누락이면 `fps=half`)
+4. SD 카드별 쓰기 속도 확인 (REC LED 깜빡임 = 누락)
+5. (선택) PSG(A0h/A1h) 쓰기를 엿들어 AY-3-8910 에뮬레이션으로 AVI에 소리 넣기
+
+## 참고
+
+- msx_v9990 (같이 진행 중인 프로젝트): VDP 코어, Core2350B 풋프린트, PCB 생성 파이프라인
+- Yamaha V9938/V9958 Technical Data Book, openMSX (비교 기준)
+- FatFs R0.15a (ChaN, BSD 형식 라이선스: `firmware/lib/fatfs/LICENSE.txt`)

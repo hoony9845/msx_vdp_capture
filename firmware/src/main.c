@@ -1,0 +1,146 @@
+/*
+ * MSX VDP capture cartridge (RP2350B, Waveshare Core2350B B1/B2).
+ *
+ * The MSX's own VDP is rebuilt from the I/O cycles on the cartridge slot,
+ * every display line is rendered with the registers it had on screen, and
+ * the pictures go to the SD card as PNG screenshots or AVI (RLE8) videos.
+ *
+ *   core1          : bus snooping, VDP state, scan timing (bus.c)
+ *   core0 IRQ      : line snapshots -> render -> screenshot / video encoder
+ *   core0 main loop: buttons, LEDs, SD card files, USB serial (storage.c)
+ *   SRAM           : VRAM 128KB, previous video frame, encoder tables
+ *   PSRAM          : screenshot buffer, encoded frames waiting for the card
+ */
+#include <stdio.h>
+#include <string.h>
+#include "pico/multicore.h"
+#include "pico/stdlib.h"
+#include "hardware/clocks.h"
+#include "hardware/irq.h"
+#include "hardware/structs/qmi.h"
+#include "hardware/structs/sio.h"
+#include "hardware/vreg.h"
+#include "board_pins.h"
+#include "bus.h"
+#include "capture.h"
+#include "config.h"
+#include "psram.h"
+#include "sd_spi.h"
+#include "storage.h"
+#include "ui.h"
+
+#define SYS_CLOCK_KHZ 240000u
+
+static uint8_t vram[V9968_VRAM_SIZE] __attribute__((aligned(4)));
+static uint8_t enc_prev[VIDENC_MAX_W * VIDENC_MAX_H] __attribute__((aligned(4)));
+static videnc_t enc;
+static capture_t cap;
+
+/* Slow the flash down before raising clk_sys (must run from RAM). */
+static void __not_in_flash_func(set_flash_divisor)(uint32_t clkdiv, uint32_t rxdelay) {
+    uint32_t t = qmi_hw->m[0].timing;
+    t &= ~(QMI_M0_TIMING_CLKDIV_BITS | QMI_M0_TIMING_RXDELAY_BITS);
+    t |= clkdiv << QMI_M0_TIMING_CLKDIV_LSB | rxdelay << QMI_M0_TIMING_RXDELAY_LSB;
+    qmi_hw->m[0].timing = t;
+}
+
+static void init_clocks(void) {
+    vreg_set_voltage(VREG_VOLTAGE_1_20);
+    sleep_ms(2);
+    set_flash_divisor(3, 2);                     /* 80MHz flash */
+    set_sys_clock_khz(SYS_CLOCK_KHZ, true);
+}
+
+/* core1 queued line snapshots: render them (capture.c) */
+static void __not_in_flash_func(line_irq)(void) {
+    while (sio_hw->fifo_st & SIO_FIFO_ST_VLD_BITS) (void)sio_hw->fifo_rd;
+    multicore_fifo_clear_irq();
+    line_queue_t *q = &line_queue;
+    while (q->tail != q->head) {
+        capture_line(&cap, &q->q[q->tail & (LINE_QUEUE_SIZE - 1u)]);
+        __dmb();
+        q->tail++;
+    }
+}
+
+static void halt(const char *why) {
+    printf("halted: %s\n", why);
+    ui_set_status(STAT_ERROR);
+    for (;;) ui_poll();
+}
+
+static void usb_commands(void) {
+    static char line[16];
+    static unsigned n;
+    int c = getchar_timeout_us(0);
+    if (c < 0) return;
+    if (c != '\r' && c != '\n') {
+        if (n < sizeof(line) - 1) line[n++] = (char)c;
+        return;
+    }
+    line[n] = 0;
+    n = 0;
+    if (!strcmp(line, "shot")) {
+        storage_screenshot();
+    } else if (!strcmp(line, "rec")) {
+        storage_toggle_recording();
+    } else if (!strcmp(line, "stat")) {
+        storage_print_status();
+        printf("VDP: %lu events, frame %lu, resyncs %lu, /INT ignored %lu, %s, ring peak %lu, "
+               "lines dropped %lu, missed %lu, %s\n",
+               (unsigned long)snoop.events, (unsigned long)snoop.frame, (unsigned long)snoop.resyncs,
+               (unsigned long)snoop.int_ignored,
+               bus_clock_from_slot() ? "CLOCK pin" : "timer (no CLOCK)", (unsigned long)bus_ring_peak(),
+               (unsigned long)line_queue.dropped, (unsigned long)cap.lines_missed,
+               snoop_pal_timing(&snoop) ? "50Hz" : "60Hz");
+        printf("R#0-R#27:");
+        for (int i = 0; i < 28; i++) printf(" %02X", snoop.vdp.regs[i]);
+        printf("\n");
+    } else if (line[0]) {
+        printf("commands: shot, rec, stat\n");
+    }
+}
+
+int main(void) {
+    init_clocks();
+    ui_init();
+
+    /* the bus first: the MSX BIOS starts talking to the VDP right away */
+    config_defaults(&config);
+    capture_init(&cap, vram, NULL, &enc, enc_prev);
+    bus_config_t bc = { config.vdp_port, config.ctrl_port, SNOOP_VDP_AUTO, SNOOP_PAL_AUTO };
+    bus_init(&bc, vram);
+    multicore_launch_core1(bus_core1_main);
+
+    irq_set_exclusive_handler(SIO_IRQ_FIFO, line_irq);
+    irq_set_priority(SIO_IRQ_FIFO, PICO_HIGHEST_IRQ_PRIORITY);
+    multicore_fifo_clear_irq();
+    irq_set_enabled(SIO_IRQ_FIFO, true);
+
+    stdio_init_all();
+    size_t psram_size = psram_init();
+    printf("MSX VDP capture: clk_sys %lu Hz, PSRAM %u KB\n",
+           (unsigned long)clock_get_hz(clk_sys), (unsigned)(psram_size / 1024));
+    if (psram_size < 2u * 1024u * 1024u) halt("PSRAM not found (Core2350B B1 or B2 needed)");
+    storage_init(&cap, PSRAM_BASE, psram_size);
+
+    for (;;) {
+        unsigned b = ui_poll();
+        if (b & BTN_SHOT) storage_screenshot();
+        if (b & BTN_REC) storage_toggle_recording();
+        switch (bus_take_ctrl_command()) {
+        case 1: storage_screenshot(); break;
+        case 2: storage_toggle_recording(); break;
+        default: break;
+        }
+        storage_poll();
+        usb_commands();
+
+        if (!sd_present()) ui_set_status(STAT_NO_CARD);
+        else if (storage_error()) ui_set_status(STAT_ERROR);
+        else if (!storage_mounted()) ui_set_status(STAT_BOOT);
+        else if (bus_in_reset()) ui_set_status(STAT_MSX_OFF);
+        else ui_set_status(STAT_READY);
+        ui_set_rec(storage_recording(), storage_dropping());
+    }
+}

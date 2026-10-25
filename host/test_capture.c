@@ -1,0 +1,173 @@
+/*
+ * Unit tests of the encoder side: videnc.c round trip through an RLE8
+ * decoder (exact colours, delta frames, palette growth, cube fallback),
+ * plus the snoop timing (frame sync, line interrupts on /INT).
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "snoop.h"
+#include "videnc.h"
+
+static int failures;
+#define CHECK(c, ...) do { if (!(c)) { failures++; printf("FAIL %s:%d: ", __FILE__, __LINE__); \
+                                       printf(__VA_ARGS__); printf("\n"); } } while (0)
+
+/* ---- reference RLE8 decoder (bottom-up, delta frames keep pixels) ---- */
+static uint8_t dec[VIDENC_MAX_W * VIDENC_MAX_H];
+static uint16_t dec_pal[256];
+
+static int rle8_decode(const uint8_t *d, uint32_t len, unsigned w, unsigned h) {
+    int x = 0, y = (int)h - 1;
+    uint32_t i = 0;
+    while (i + 1 < len) {
+        uint8_t a = d[i++], b = d[i++];
+        if (a) {
+            for (unsigned k = 0; k < a; k++, x++) {
+                if (x >= (int)w || y < 0) return -1;
+                dec[y * w + x] = b;
+            }
+        } else if (b == 0) { x = 0; y--; }
+        else if (b == 1) { return 0; }
+        else if (b == 2) { x += d[i]; y -= d[i + 1]; i += 2; }
+        else {
+            for (unsigned k = 0; k < b; k++, x++) {
+                if (x >= (int)w || y < 0) return -1;
+                dec[y * w + x] = d[i + k];
+            }
+            i += b + (b & 1);
+        }
+    }
+    return -2;              /* no end of bitmap */
+}
+
+static uint8_t prev[VIDENC_MAX_W * VIDENC_MAX_H];
+static uint8_t out[VIDENC_FRAME_MAX(VIDENC_MAX_W, VIDENC_MAX_H)];
+static videnc_t enc;
+static uint16_t pic[VIDENC_MAX_H][VIDENC_MAX_W];
+
+static unsigned dist(uint16_t a, uint16_t b) {
+    int dr = ((a >> 10) & 31) - ((b >> 10) & 31), dg = ((a >> 5) & 31) - ((b >> 5) & 31),
+        db = (a & 31) - (b & 31);
+    return (unsigned)(abs(dr) + abs(dg) + abs(db));  /* L1 */
+}
+
+/* encode pic, decode, compare; returns worst colour distance */
+static unsigned round_trip(unsigned w, unsigned h, bool force_key, uint32_t *bytes, bool *key) {
+    videnc_begin_frame(&enc, out, sizeof(out), force_key);
+    for (unsigned y = 0; y < h; y++) videnc_row(&enc, y, pic[y], w);
+    videnc_frame_t f;
+    videnc_end_frame(&enc, &f);
+    for (unsigned i = 0; i < f.pal_count; i++) dec_pal[f.pal_first + i] = f.pal[f.pal_first + i];
+    int r = rle8_decode(f.data, f.len, w, h);
+    CHECK(r == 0, "decode error %d", r);
+    unsigned worst = 0;
+    for (unsigned y = 0; y < h; y++)
+        for (unsigned x = 0; x < w; x++) {
+            unsigned d = dist(dec_pal[dec[y * w + x]], pic[y][x]);
+            if (d > worst) worst = d;
+        }
+    if (bytes) *bytes = f.len;
+    if (key) *key = f.key;
+    return worst;
+}
+
+static void test_videnc(void) {
+    const unsigned w = 256, h = 212;
+    videnc_init(&enc, w, h, prev, 60);
+    srand(1);
+    /* 1: 16-colour picture with runs and noise */
+    for (unsigned y = 0; y < h; y++)
+        for (unsigned x = 0; x < w; x++)
+            pic[y][x] = (uint16_t)(((x / 8 + y / 8) & 1) ? 0x7C00u + (x & 15) : (unsigned)(rand() % 16) * 0x421u);
+    uint32_t n;
+    bool key;
+    unsigned d;
+    CHECK(round_trip(w, h, false, &n, &key) == 0, "frame 1 not exact");
+    CHECK(key, "first frame must be a key frame");
+    /* 2: unchanged -> end of bitmap only */
+    CHECK(round_trip(w, h, false, &n, &key) == 0 && n == 2 && !key, "static frame: %u bytes", n);
+    /* 3: small change with a new colour: delta frame with palette growth */
+    for (unsigned y = 50; y < 60; y++)
+        for (unsigned x = 100; x < 120; x++) pic[y][x] = 0x1234;
+    d = round_trip(w, h, false, &n, &key);
+    CHECK(d == 0 && !key && n < 200, "delta: %u bytes, distance %u, key %d", n, d, key);
+    /* 4: 256-colour picture (SCREEN 8 like) stays exact */
+    for (unsigned y = 0; y < h; y++)
+        for (unsigned x = 0; x < w; x++) {
+            unsigned c = (x + y * 3) & 255;
+            pic[y][x] = (uint16_t)(((c >> 2) & 7) << 12 | ((c >> 5) << 7) | (c & 3) << 3);
+        }
+    d = round_trip(w, h, true, &n, &key);
+    CHECK(d == 0 && key, "256 colours: distance %u", d);
+    for (int k = 0; k < 5; k++) CHECK(round_trip(w, h, false, &n, &key) == 0, "256 colours repeat");
+    /* 5: YJK-like gradient (thousands of colours): first frame approximates,
+     *    the next key frame switches to the colour cube */
+    for (unsigned y = 0; y < h; y++)
+        for (unsigned x = 0; x < w; x++)
+            pic[y][x] = (uint16_t)((x >> 3) << 10 | (y * 31 / h) << 5 | ((x + y) & 31));
+    d = round_trip(w, h, false, &n, &key);
+    printf("  overflow frame: distance %u\n", d);
+    d = round_trip(w, h, false, &n, &key);
+    CHECK(key && enc.cube && d <= 12, "cube frame: key %d cube %d distance %u", key, enc.cube, d);
+    /* 6: back to few colours: next key frame leaves the cube */
+    for (unsigned y = 0; y < h; y++)
+        for (unsigned x = 0; x < w; x++) pic[y][x] = (uint16_t)((x / 32) * 0x0841);
+    round_trip(w, h, false, &n, &key);
+    d = round_trip(w, h, true, &n, &key);
+    CHECK(d == 0 && !enc.cube, "palette after cube: distance %u cube %d", d, enc.cube);
+    /* 7: 512-dot rows into a 256 canvas and 256 into 512 */
+    videnc_init(&enc, 512, h, prev, 60);
+    for (unsigned y = 0; y < h; y++)
+        for (unsigned x = 0; x < 512; x++) pic[y][x] = (uint16_t)((x & 1) ? 0x001Fu : 0x7C00u);
+    CHECK(round_trip(512, h, false, &n, &key) == 0, "512 wide");
+    printf("  512 wide alternating dots: %u bytes\n", n);
+}
+
+/* ---- snoop timing ---- */
+static unsigned lines_seen, frames_seen;
+static void count_line(void *ctx, snoop_t *s, unsigned line) {
+    (void)ctx;
+    if (line == snoop_height(s)) frames_seen++;
+    else lines_seen++;
+}
+
+static uint8_t vram[V9968_VRAM_SIZE];
+
+static void reg(snoop_t *s, unsigned r, uint8_t v) {
+    snoop_io(s, 1, false, v);
+    snoop_io(s, 1, false, (uint8_t)(0x80 | r));
+}
+
+static void test_snoop(void) {
+    snoop_t s;
+    snoop_init(&s, vram, count_line, NULL);
+    reg(&s, 1, 0x60);               /* display on, IE0 */
+    reg(&s, 9, 0x80);               /* 212 lines, NTSC */
+    reg(&s, 0, 0x16);               /* IE1 + G4 */
+    reg(&s, 19, 100);
+    const uint32_t frame = SNOOP_LINES_NTSC * SNOOP_CLK_PER_LINE;
+    uint32_t t0 = 12345;            /* vblank edge = end of line 211 */
+    for (int f = 0; f < 20; f++) {
+        uint32_t vb = t0 + (uint32_t)f * frame + (uint32_t)(f * 3);     /* slight drift */
+        uint32_t li = vb - (212 - 101) * SNOOP_CLK_PER_LINE;             /* line interrupt */
+        snoop_int_edge(&s, li);
+        snoop_int_edge(&s, vb);
+    }
+    snoop_advance(&s, t0 + 20 * frame);
+    printf("  frames %u lines %u resyncs %u ignored %u\n", frames_seen, lines_seen, s.resyncs, s.int_ignored);
+    CHECK(frames_seen == 20, "frames %u", frames_seen);
+    CHECK(lines_seen >= 19 * 212 && lines_seen <= 20 * 212 + 212, "lines %u", lines_seen);
+    CHECK(s.int_ignored >= 19, "line interrupts must be ignored (%u)", s.int_ignored);
+    /* phase follows the edges: we are at line 212 + 262... modulo */
+    CHECK(s.locked, "not locked");
+}
+
+int main(void) {
+    printf("videnc\n");
+    test_videnc();
+    printf("snoop\n");
+    test_snoop();
+    printf(failures ? "%d FAILURES\n" : "all tests passed\n", failures);
+    return failures != 0;
+}

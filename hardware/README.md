@@ -1,0 +1,60 @@
+# MSX VDP 캡쳐 카트리지 PCB (KiCad 8)
+
+Waveshare Core2350B(B1/B2)를 얹는 MSX 카트리지 기판. 회로 설명은 [../docs/hardware.md](../docs/hardware.md).
+생성 파이프라인, 외곽선(Overrich 케이스용), 엣지 커넥터, Core2350B 풋프린트는 msx_v9990 `fab_core2350b`(rev 0.3)와 같다.
+
+- 2층, 1.6mm, 101.09 × 64.77 mm (엣지 탭 64.79 × 11.89 mm)
+- 위쪽 가장자리 (앞면): 왼쪽부터 LED 3개(STAT/REC/SD) → SW1 SHOT → SW2 REC (12mm 택트)
+- **micro SD는 뒷면**, 앞면 LED 바로 뒤쪽(기판 폭의 가운데쯤, x 63–79mm)에 있다. 카드 입구가 위쪽 가장자리를 향한다
+- 가운데: Core2350B(핀헤더로 띄워서), LED 아래쪽에 SD 풀업과 3.3V 레귤레이터
+- 핑거 위: 버스 버퍼 U2(D0–D7), U1(A0–A7), U3(제어, CLOCK)
+- 홀수 핀은 뒷면(B.Cu), 짝수 핀은 앞면(F.Cu), 앞면에서 볼 때 1·2번 핀이 오른쪽 끝
+
+## 파일
+
+```
+hardware/
+  build.sh                 전체 재생성: 회로도 → PCB → 자동 배선 → GND 면 → ERC/DRC → 제조 파일
+  gen/design.py            ★ 넷리스트의 원본. 회로를 바꿀 때는 여기만 수정
+  gen/gen_schematic.py     회로도(.kicad_sch)와 프로젝트 심볼 라이브러리
+  gen/gen_pcb.py           배치, 외곽선, 실크, 금지 영역
+  gen/route.py             Freerouting 자동 배선
+  gen/finish_pcb.py        GND 팬아웃, 앞뒷면 GND 면, 스티칭 비아
+  gen/export_fab.py        거버, 드릴, BOM, CPL, 회로도 PDF
+  gen/export_hole_check.py 구멍 위치 확인용 1:1 인쇄 PDF
+  msx_vdp_capture/         KiCad 프로젝트
+  fab/                     ★ JLCPCB 주문용 출력물
+  reports/                 ERC / DRC 보고서
+```
+
+```sh
+cd hardware && ./build.sh      # 수 분 (자동 배선 포함)
+```
+
+필요한 것: KiCad 8 (`kicad-cli`, pcbnew 파이썬 모듈), `~/tools/freerouting/freerouting-2.4.1.jar`, Java (`~/tools/jre25`).
+
+## JLCPCB 주문
+
+업로드: `fab/msx_vdp_capture_gerbers_jlcpcb.zip`
+
+| 항목 | 값 |
+|---|---|
+| Layers | 2 |
+| PCB Thickness | **1.6 mm** |
+| Surface Finish | ENIG 권장 |
+| **Gold Fingers** | **Yes**, **45° finger chamfer** |
+| Min via hole / track | 0.3 mm / 0.15 mm |
+
+SMT 조립: `fab/*_bom_jlcpcb.csv`, `fab/*_cpl_jlcpcb.csv`. LCSC 번호 칸은 비워 두었다(MPN으로 검색해 채울 것).
+M1(Core2350B), SW1/SW2(12mm 스루홀)는 손으로 장착한다.
+J2(micro SD)는 **뒷면(Bottom)** 부품이다. JLC에 맡기면 양면 조립 비용이 붙으므로, 앞면만 조립을 맡기고 J2를 손으로 납땜하는 편이 싸다.
+
+## 조립 순서
+
+1. 앞면 SMD: U1–U4, R1–R9, C1–C8, D1(캐소드 띠가 모듈 쪽), D2–D4(LED 방향 확인)
+2. 뒷면 SMD: J2(micro SD, 카드 입구가 위쪽 가장자리)
+3. SW1, SW2 (12×12mm 택트 스위치)
+4. M1: 2×8 핀헤더 4개로 띄워서 장착 (모듈 뒷면에 PSRAM, 모듈 아래로 배선이 지나감)
+5. 펌웨어 기록(USB 어댑터 + BOOTSEL) 후 MSX 전원을 끄고 삽입. "LABEL SIDE / PINS 2-50" 면이 라벨 방향
+
+주문 전 확인 사항은 [../docs/hardware.md](../docs/hardware.md#주문-전에-직접-확인할-것).

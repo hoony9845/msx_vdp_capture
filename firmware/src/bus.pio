@@ -1,0 +1,24 @@
+;
+; MSX I/O cycle snooper.
+;
+; Every time /IORQ goes low the state machine waits a little, samples
+; A0-A7, D0-D7, /RD and /WR (GPIO 0-17) and pushes them: one word per I/O
+; cycle, read by a DMA channel into a ring buffer. Interrupt acknowledge
+; cycles (/M1 + /IORQ) have neither /RD nor /WR low and are dropped by
+; core1.
+;
+; Timing: on a Z80 at 3.58MHz /IORQ stays low for ~700ns, /RD or /WR fall
+; together with it and write data is on the bus before. The sample is taken
+; 33 PIO clocks (137ns at 240MHz) after the falling edge, well inside the
+; cycle also for the R800 with the turbo R's I/O waits.
+;
+
+.program io_snoop
+.define PUBLIC PIN_IORQ 18
+; RX word: bits 0-7 A0-A7, 8-15 D0-D7, 16 /RD, 17 /WR. ISR shifts left.
+.wrap_target
+    wait 1 gpio PIN_IORQ
+    wait 0 gpio PIN_IORQ [31]
+    in pins, 18
+    push noblock
+.wrap

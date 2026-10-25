@@ -1,0 +1,10 @@
+build-*/
+build-*.log
+*.ppm
+hardware/msx_vdp_capture/route.*
+hardware/msx_vdp_capture/*.net
+hardware/msx_vdp_capture/*-backups/
+hardware/msx_vdp_capture/fp-info-cache
+hardware/msx_vdp_capture/*.kicad_prl
+*.lck
+__pycache__/

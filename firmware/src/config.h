@@ -1,0 +1,28 @@
+/*
+ * Settings from MSXCAP/CAPTURE.INI on the SD card (written with the
+ * defaults when missing). Read once at boot.
+ */
+#ifndef CONFIG_H
+#define CONFIG_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+typedef struct {
+    uint8_t  vdp_port;          /* port=98      VDP base port (hex) */
+    int      vdp_type;          /* vdp=auto     auto | tms9918 */
+    int      palette;           /* palette=auto auto | msx2 | tms */
+    unsigned width;             /* width=auto   0 (auto) | 256 | 512 */
+    unsigned fps_div;           /* fps=full     full (1) | half (2) */
+    unsigned key_interval;      /* keyframe=120 */
+    bool     shot_double;       /* shot=native  native | double (512 x 424) */
+    int      ctrl_port;         /* ctrl_port=none  hex port, -1 = none */
+} config_t;
+
+extern config_t config;
+
+void config_defaults(config_t *c);
+/* Loads (or creates) the file; FatFs must be mounted. */
+void config_load(const char *path);
+
+#endif

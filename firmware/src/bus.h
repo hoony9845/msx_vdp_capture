@@ -1,0 +1,42 @@
+/*
+ * MSX bus side (core1): I/O cycle snooping, Z80 clock timebase, /INT frame
+ * sync, VDP state (snoop.c) and the line snapshot queue to core0.
+ */
+#ifndef BUS_H
+#define BUS_H
+
+#include <stdbool.h>
+#include <stdint.h>
+#include "snoop.h"
+
+#define LINE_QUEUE_SIZE 64u          /* power of two */
+
+typedef struct {
+    snoop_line_t q[LINE_QUEUE_SIZE];
+    volatile uint32_t head;          /* written by core1 */
+    volatile uint32_t tail;          /* written by core0 */
+    volatile uint32_t dropped;
+} line_queue_t;
+
+extern line_queue_t line_queue;
+extern snoop_t snoop;
+
+typedef struct {
+    uint8_t vdp_port;                /* 98h */
+    int     ctrl_port;               /* -1 = none */
+    snoop_vdp_t vdp_type;
+    snoop_palette_t palette;
+} bus_config_t;
+
+void bus_init(const bus_config_t *cfg, uint8_t *vram);
+void bus_core1_main(void);
+
+/* Ports from the settings file (may change after boot) */
+void bus_set_ports(uint8_t vdp_port, int ctrl_port);
+/* Command written by the MSX to the control port (0 = none); read-and-clear */
+uint8_t bus_take_ctrl_command(void);
+bool bus_clock_from_slot(void);      /* timebase is the slot CLOCK pin */
+uint32_t bus_ring_peak(void);        /* highest ring fill seen (events) */
+bool bus_in_reset(void);
+
+#endif
