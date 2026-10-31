@@ -54,8 +54,10 @@ static CAPTURE_HOT void frame_start(capture_t *c, const snoop_line_t *l) {
         c->shot_h = 0;
     }
 
+    uint32_t audio = c->audio_now ? c->audio_now(c->ctx) : 0;
     switch (c->rec) {
     case REC_START:
+        c->rec_audio_start = audio;
         videnc_init(c->enc, c->vw, c->vh, c->enc_prev, c->key_interval);
         c->div_count = 0;
         c->lost = 0;
@@ -63,6 +65,7 @@ static CAPTURE_HOT void frame_start(capture_t *c, const snoop_line_t *l) {
         c->rec = REC_ON;
         break;
     case REC_STOP:
+        c->rec_audio_end = audio;
         c->rec = REC_STOPPED;           /* the writer closes the file */
         break;
     default:
@@ -78,6 +81,7 @@ static CAPTURE_HOT void frame_start(capture_t *c, const snoop_line_t *l) {
         return;
     }
     c->slot->repeats_before = (uint16_t)(c->lost > 0xFFFF ? 0xFFFF : c->lost);
+    c->slot->audio_pos = audio;
     c->lost = 0;
     videnc_begin_frame(c->enc, c->slot->data, c->slot_cap, c->force_key);
     c->force_key = false;

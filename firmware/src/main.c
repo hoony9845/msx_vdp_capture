@@ -6,10 +6,12 @@
  * the pictures go to the SD card as PNG screenshots or AVI (RLE8) videos.
  *
  *   core1          : bus snooping, VDP state, scan timing (bus.c)
- *   core0 IRQ      : line snapshots -> render -> screenshot / video encoder
+ *   core0 IRQ      : line snapshots -> render -> screenshot / video encoder,
+ *                    audio samples DMA ring -> PSRAM FIFO (audio.c)
  *   core0 main loop: buttons, LEDs, SD card files, USB serial (storage.c)
  *   SRAM           : VRAM 128KB, previous video frame, encoder tables
- *   PSRAM          : screenshot buffer, encoded frames waiting for the card
+ *   PSRAM          : screenshot buffer, audio FIFO, encoded frames waiting
+ *                    for the card
  */
 #include <stdio.h>
 #include <string.h>
@@ -20,6 +22,7 @@
 #include "hardware/structs/qmi.h"
 #include "hardware/structs/sio.h"
 #include "hardware/vreg.h"
+#include "audio.h"
 #include "board_pins.h"
 #include "bus.h"
 #include "capture.h"
@@ -55,12 +58,18 @@ static void init_clocks(void) {
 static void __not_in_flash_func(line_irq)(void) {
     while (sio_hw->fifo_st & SIO_FIFO_ST_VLD_BITS) (void)sio_hw->fifo_rd;
     multicore_fifo_clear_irq();
+    audio_poll();                       /* before the frames read the count */
     line_queue_t *q = &line_queue;
     while (q->tail != q->head) {
         capture_line(&cap, &q->q[q->tail & (LINE_QUEUE_SIZE - 1u)]);
         __dmb();
         q->tail++;
     }
+}
+
+static uint32_t __not_in_flash_func(audio_now)(void *ctx) {
+    (void)ctx;
+    return audio_count();
 }
 
 static void halt(const char *why) {
@@ -93,6 +102,8 @@ static void usb_commands(void) {
                bus_clock_from_slot() ? "CLOCK pin" : "timer (no CLOCK)", (unsigned long)bus_ring_peak(),
                (unsigned long)line_queue.dropped, (unsigned long)cap.lines_missed,
                snoop_pal_timing(&snoop) ? "50Hz" : "60Hz");
+        printf("audio: %s, %lu samples received\n", audio_active() ? "ADC running" : "no ADC signal",
+               (unsigned long)audio_count());
         printf("R#0-R#27:");
         for (int i = 0; i < 28; i++) printf(" %02X", snoop.vdp.regs[i]);
         printf("\n");
@@ -122,7 +133,10 @@ int main(void) {
     printf("MSX VDP capture: clk_sys %lu Hz, PSRAM %u KB\n",
            (unsigned long)clock_get_hz(clk_sys), (unsigned)(psram_size / 1024));
     if (psram_size < 2u * 1024u * 1024u) halt("PSRAM not found (Core2350B B1 or B2 needed)");
-    storage_init(&cap, PSRAM_BASE, psram_size);
+    uint32_t audio_entries;
+    uint32_t *audio_fifo_mem = storage_init(&cap, PSRAM_BASE, psram_size, &audio_entries);
+    audio_init(audio_fifo_mem, audio_entries);
+    cap.audio_now = audio_now;
 
     for (;;) {
         unsigned b = ui_poll();

@@ -183,7 +183,7 @@ int main(int argc, char **argv) {
                 avi_io_t io = { avi_f, f_write, f_read, f_seek }, ix = { idx_f, f_write, f_read, f_seek };
                 /* 21477270 / 1368 / 262 (313 for PAL) frames per second */
                 avi_begin(&avi, io, ix, w, CAPTURE_VIDEO_H, 21477270u,
-                          (pal ? 1368u * 313u : 1368u * 262u) * fps_div);
+                          (pal ? 1368u * 313u : 1368u * 262u) * fps_div, 0, 0);
                 capture_rec_start(&cap, w, fps_div, 120);
                 recording = true;
             }

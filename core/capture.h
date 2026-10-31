@@ -24,6 +24,7 @@
 typedef struct {
     uint32_t len;
     uint32_t offset;                 /* the frame is data[offset .. offset + len) */
+    uint32_t audio_pos;              /* audio sample count when the frame began */
     uint16_t repeats_before;         /* frames lost before this one (no slot) */
     uint8_t  key;
     uint8_t  pad;
@@ -39,6 +40,8 @@ typedef struct {
     /* platform */
     capture_slot_t *(*slot_get)(void *ctx);           /* NULL: none free */
     void (*slot_put)(void *ctx, capture_slot_t *slot);
+    /* optional: running count of audio samples received (NULL: no audio) */
+    uint32_t (*audio_now)(void *ctx);
     void *ctx;
     uint32_t slot_cap;
 
@@ -54,6 +57,7 @@ typedef struct {
     /* video */
     volatile uint8_t rec;            /* REC_* */
     volatile bool force_key;         /* next encoded frame is a key frame */
+    volatile uint32_t rec_audio_start, rec_audio_end;   /* audio of the recording */
     videnc_t *enc;
     uint8_t  *enc_prev;              /* VIDENC_MAX_W * VIDENC_MAX_H */
     unsigned vw, vh, fps_div, key_interval;

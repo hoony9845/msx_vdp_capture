@@ -1,0 +1,31 @@
+;
+; I2S receiver for the PCM1808 in master mode (it drives BCK and LRCK).
+;
+; Format: I2S, 64 BCK per frame, left channel while LRCK is low, data valid
+; on the rising edge of BCK, MSB one BCK after the LRCK edge. The state
+; machine syncs on the falling edge of LRCK (start of the left channel) and
+; shifts in 32 bits per channel, so every pushed word is one channel slot:
+; bit 31 = the delay bit, bits 30..7 = the 24-bit sample, MSB first.
+; Left and right words alternate, left first.
+;
+
+.program i2s_in
+.define PUBLIC PIN_BCK 26
+.define PUBLIC PIN_LRCK 27
+; in_base = DOUT, ISR shifts left, autopush at 32 bits
+.wrap_target
+    wait 1 gpio PIN_LRCK
+    wait 0 gpio PIN_LRCK        ; left channel begins
+    set x, 31
+left_bit:
+    wait 0 gpio PIN_BCK
+    wait 1 gpio PIN_BCK
+    in pins, 1
+    jmp x-- left_bit
+    set x, 31
+right_bit:
+    wait 0 gpio PIN_BCK
+    wait 1 gpio PIN_BCK
+    in pins, 1
+    jmp x-- right_bit
+.wrap

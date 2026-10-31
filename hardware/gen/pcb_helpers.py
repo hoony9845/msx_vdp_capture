@@ -67,12 +67,13 @@ def _gnd_fanout_points(board):
                 out.append((pos, via))
             continue
         if "microSD" in fp.GetFPIDAsString():
-            # VSS contact: straight back from the contact row
+            # VSS contact: into the GND pour under the socket body (the
+            # signal traces leave the contact row on the other side)
             centre = fp.GetPosition()
             for p in fp.Pads():
                 if p.GetNumber() == "6":
                     pos = p.GetPosition()
-                    sy = 1 if pos.y > centre.y else -1
+                    sy = -1 if pos.y > centre.y else 1
                     out.append((pos, pos + pcbnew.VECTOR2I(0, sy * MM(1.6))))
             continue
         if "SOT-23" in fp.GetFPIDAsString():

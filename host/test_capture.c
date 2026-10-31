@@ -1,11 +1,14 @@
 /*
  * Unit tests of the encoder side: videnc.c round trip through an RLE8
  * decoder (exact colours, delta frames, palette growth, cube fallback),
- * plus the snoop timing (frame sync, line interrupts on /INT).
+ * plus the snoop timing (frame sync, line interrupts on /INT), and an AVI
+ * with sound (written to build-host/test_audio.avi for ffmpeg checks).
  */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "avi.h"
 #include "snoop.h"
 #include "videnc.h"
 
@@ -163,11 +166,62 @@ static void test_snoop(void) {
     CHECK(s.locked, "not locked");
 }
 
-int main(void) {
+/* ---- AVI with sound: 120 NTSC frames + 440Hz (L) / 880Hz (R) at the
+ * nominal 46875Hz, header rate patched to the "measured" 46870Hz ---- */
+static int fw(void *h, const void *d, uint32_t n) { return fwrite(d, 1, n, h) == n ? 0 : -1; }
+static int fr(void *h, void *d, uint32_t n) { return fread(d, 1, n, h) == n ? 0 : -1; }
+static int fs(void *h, uint32_t pos) { return fseek(h, (long)pos, SEEK_SET); }
+
+static void test_avi_audio(const char *path) {
+    FILE *f = fopen(path, "w+b"), *ix = tmpfile();
+    CHECK(f && ix, "cannot create %s", path);
+    if (!f || !ix) return;
+    avi_t a;
+    avi_io_t io = { f, fw, fr, fs }, iio = { ix, fw, fr, fs };
+    const unsigned w = 256, h = 212, frames = 120, rate = 46875;
+    const double fps = 21477270.0 / (1368.0 * 262.0);
+    avi_begin(&a, io, iio, w, h, 21477270u, 1368u * 262u, rate, 2);
+    videnc_init(&enc, w, h, prev, 60);
+    static int16_t pcm[2 * 2000];
+    uint64_t done = 0;
+    for (unsigned n = 0; n < frames; n++) {
+        uint64_t upto = (uint64_t)((n + 1) * rate / fps);       /* samples up to the frame end */
+        uint32_t k = (uint32_t)(upto - done);
+        for (uint32_t i = 0; i < k; i++) {
+            double t = (double)(done + i) / rate;
+            pcm[2 * i] = (int16_t)(12000 * sin(2 * M_PI * 440 * t));
+            pcm[2 * i + 1] = (int16_t)(12000 * sin(2 * M_PI * 880 * t));
+        }
+        avi_audio(&a, pcm, k);
+        done = upto;
+        for (unsigned y = 0; y < h; y++)
+            for (unsigned x = 0; x < w; x++) pic[y][x] = (uint16_t)(((x + n * 2) / 32 & 7) * 0x0C63);
+        videnc_begin_frame(&enc, out, sizeof(out), false);
+        for (unsigned y = 0; y < h; y++) videnc_row(&enc, y, pic[y], w);
+        videnc_frame_t fr_;
+        videnc_end_frame(&enc, &fr_);
+        if (fr_.pal_count) {
+            uint32_t rgb[256];
+            for (unsigned i = 0; i < fr_.pal_count; i++) rgb[i] = videnc_c15_to_rgb(fr_.pal[fr_.pal_first + i]);
+            avi_palette(&a, fr_.pal_first, fr_.pal_count, rgb);
+        }
+        avi_frame(&a, fr_.data, fr_.len, fr_.key);
+    }
+    avi_set_audio_rate(&a, 46870);
+    CHECK(avi_end(&a) == 0, "avi_end failed");
+    CHECK(a.audio_frames == done && a.frames == frames, "counts %u/%u", a.audio_frames, a.frames);
+    fclose(f);
+    fclose(ix);
+    printf("  %s: %u frames, %u audio samples\n", path, a.frames, a.audio_frames);
+}
+
+int main(int argc, char **argv) {
     printf("videnc\n");
     test_videnc();
     printf("snoop\n");
     test_snoop();
+    printf("avi with audio\n");
+    test_avi_audio(argc > 1 ? argv[1] : "test_audio.avi");
     printf(failures ? "%d FAILURES\n" : "all tests passed\n", failures);
     return failures != 0;
 }

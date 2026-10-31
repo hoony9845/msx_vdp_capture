@@ -66,6 +66,14 @@ SYMBOLS = {
          ("7", "DAT0", B), ("8", "DAT1", B)],
         [("4", "VDD", PI), ("6", "VSS", PI), None, ("9", "DET_B", P), ("10", "DET_A", P),
          ("11", "SHIELD", P)]),
+    "PCM1808": ("Stereo 24-bit audio ADC, I2S/left-justified, master/slave, TSSOP-14",
+        [("13", "VINL", I), ("14", "VINR", I), None, ("1", "VREF", P), None,
+         ("3", "VCC", PI), ("4", "VDD", PI), None, ("2", "AGND", PI), ("5", "DGND", PI)],
+        [("6", "SCKI", I), ("7", "LRCK", B), ("8", "BCK", B), ("9", "DOUT", O), None,
+         ("10", "MD0", I), ("11", "MD1", I), ("12", "FMT", I)]),
+    "AudioJack_TRRS": ("3.5mm audio jack, 4 contacts (PJ-320D-4A): T, R1, R2, S",
+        [("T", "T", P), ("R1", "R1", P)],
+        [("R2", "R2", P), ("S", "S", P)]),
     "MSX_Cartridge": ("MSX cartridge edge connector (50 pins, 2.54mm)",
         [(str(n), MSX_SLOT[n], P) for n in range(1, 50, 2)],
         [(str(n), MSX_SLOT[n], P) for n in range(2, 51, 2)]),
@@ -120,6 +128,7 @@ GPIO_NETS = {
     32: "SD_DAT0", 33: "SD_DAT3", 34: "SD_SCK", 35: "SD_CMD", 36: "SD_CD",
     37: "BTN_SHOT", 38: "BTN_REC",
     40: "LED_STAT", 41: "LED_REC", 42: "LED_SD",
+    24: "ADC_SCKI_MCU", 26: "ADC_BCK", 27: "ADC_LRCK", 28: "ADC_DOUT",
 }
 
 # Waveshare Core2350B: four 2x8 headers P1..P4 (schematic Core2350B.pdf),
@@ -208,6 +217,29 @@ comp("SW1", "Switch:SW_Push", "SHOT", "Button_Switch_THT:SW_PUSH-12mm", "TS-1212
 comp("SW2", "Switch:SW_Push", "REC", "Button_Switch_THT:SW_PUSH-12mm", "TS-1212 (12x12mm)",
      {"1": "BTN_REC", "2": "GND"}, description="Record start/stop button")
 
+# Audio input: MSX audio out -> J3 (3.5mm, tip = L, ring = R; a 3-pole plug
+# shorts R2 and S together, both GND) -> 1u coupling -> U5 PCM1808 (inputs
+# biased at VREF inside, 3Vpp full scale at 5V). Master mode, 256 fs: the
+# RP2350 gives SCKI = clk_sys / 20 = 12MHz (GPOUT2 on GP24), the ADC drives
+# BCK/LRCK, fs = 46.875kHz. I2S format (FMT low).
+comp("J3", f"{LIB}:AudioJack_TRRS", "AUDIO IN", "Connector_Audio:Jack_3.5mm_KoreanHropartsElec_PJ-320D-4A_Horizontal",
+     "PJ-320D-4A", {"T": "AUDIO_L", "R1": "AUDIO_R", "R2": "GND", "S": "GND"},
+     description="Audio input from the MSX (line level)")
+comp("C11", "Device:C", "1u", FP_C, "CL21B105KBFNNNE", {"1": "AUDIO_L", "2": "ADC_VINL"})
+comp("C12", "Device:C", "1u", FP_C, "CL21B105KBFNNNE", {"1": "AUDIO_R", "2": "ADC_VINR"})
+comp("U5", f"{LIB}:PCM1808", "PCM1808", "Package_SO:TSSOP-14_4.4x5mm_P0.65mm", "PCM1808PWR", {
+    "13": "ADC_VINL", "14": "ADC_VINR", "1": "ADC_VREF",
+    "3": "+5V_A", "4": "+3V3", "2": "GND", "5": "GND",
+    "6": "ADC_SCKI", "7": "ADC_LRCK", "8": "ADC_BCK", "9": "ADC_DOUT",
+    "10": "+3V3", "11": "+3V3",          # MD1 = MD0 = H: master, 256 fs
+    "12": "GND"})                        # FMT = L: I2S
+comp("R10", "Device:R", "10", FP_R, "0805W8F100JT5E", {"1": "+5V", "2": "+5V_A"})
+comp("R11", "Device:R", "33", FP_R, "0805W8F330JT5E", {"1": "ADC_SCKI_MCU", "2": "ADC_SCKI"})
+comp("C13", "Device:C", "10u", FP_C, "CL21A106KAYNNNE", {"1": "ADC_VREF", "2": "GND"})
+comp("C15", "Device:C", "10u", FP_C, "CL21A106KAYNNNE", {"1": "+5V_A", "2": "GND"})
+comp("C16", "Device:C", "100n", FP_C, "CL21B104KBCNNNC", {"1": "+5V_A", "2": "GND"})
+comp("C17", "Device:C", "100n", FP_C, "CL21B104KBCNNNC", {"1": "+3V3", "2": "GND"})
+
 # Decoupling and bulk
 for i, ref in enumerate(["U1", "U2", "U3"]):
     comp(f"C{i + 1}", "Device:C", "100n", FP_C, "CL21B104KBCNNNC", {"1": "+3V3", "2": "GND"})
@@ -218,4 +250,4 @@ comp("C7", "Device:C", "10u", FP_C, "CL21A106KAYNNNE", {"1": "+3V3_SD", "2": "GN
 comp("C8", "Device:C", "100n", FP_C, "CL21B104KBCNNNC", {"1": "+3V3_SD", "2": "GND"})
 
 # Nets that need a PWR_FLAG (driven only by passive pins)
-PWR_FLAG_NETS = ["+5V", "GND", "VBUS"]
+PWR_FLAG_NETS = ["+5V", "GND", "VBUS", "+5V_A"]

@@ -63,7 +63,8 @@ pro = {
         "meta": {"version": 3},
         "classes": [
             netclass("Default", 0.25, prio=2147483647),
-            netclass("Power", 0.4, prio=0),
+            # 0.3mm: fits the PCM1808's 0.65mm-pitch pads, plenty for < 300mA
+            netclass("Power", 0.3, prio=0),
         ],
         "netclass_patterns": [
             {"netclass": "Power", "pattern": "GND"},
@@ -71,6 +72,7 @@ pro = {
             {"netclass": "Power", "pattern": "+3V3"},
             {"netclass": "Power", "pattern": "/VBUS"},
             {"netclass": "Power", "pattern": "/+3V3_SD"},
+            {"netclass": "Power", "pattern": "/+5V_A"},
         ],
     },
     "erc": {

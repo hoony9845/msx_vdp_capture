@@ -2,7 +2,9 @@
 Decode a capture AVI (MS-RLE8 + palette changes) into PNG frames without
 ffmpeg, or check it against reference pictures.
 
-    python3 avi_decode.py <file.avi> <out_dir> [--every N] [--check <png_dir>]
+    python3 avi_decode.py <file.avi> <out_dir> [--every N] [--check <png_dir>] [--wav out.wav]
+
+--wav: also writes the sound track (16-bit PCM) as a WAV file.
 
 --check: for every <png_dir>/fNNNNNN.png the frame recorded at the same
 moment is compared exactly (the replay tool starts recording with the frame
@@ -14,6 +16,7 @@ import glob
 import os
 import struct
 import sys
+import wave
 
 from PIL import Image
 
@@ -36,7 +39,7 @@ def read_avi(path):
             for c2, p2, s2 in chunks(data, p + 4, p + size):
                 if c2 == b"LIST" and data[p2:p2 + 4] == b"strl":
                     for c3, p3, s3 in chunks(data, p2 + 4, p2 + s2):
-                        if c3 == b"strf":
+                        if c3 == b"strf" and s3 >= 40:        # video (BITMAPINFOHEADER)
                             w, h = struct.unpack_from("<ii", data, p3 + 4)
                             comp = struct.unpack_from("<I", data, p3 + 16)[0]
                             assert comp == 1, "not BI_RLE8"
@@ -47,6 +50,31 @@ def read_avi(path):
             movi = (p + 4, p + size)
     assert w and movi, "missing header or movi"
     return data, w, h, pal, movi
+
+
+def extract_wav(path, out):
+    """Sound track ('01wb' chunks, 16-bit PCM) -> WAV. Returns the sample count."""
+    data = open(path, "rb").read()
+    fmt = None
+    for cid, p, size in chunks(data, 12, len(data)):
+        if cid == b"LIST" and data[p:p + 4] == b"hdrl":
+            for c2, p2, s2 in chunks(data, p + 4, p + size):
+                if c2 == b"LIST" and data[p2:p2 + 4] == b"strl":
+                    for c3, p3, s3 in chunks(data, p2 + 4, p2 + s2):
+                        if c3 == b"strf" and s3 == 18:
+                            fmt = struct.unpack_from("<HHII", data, p3)
+        elif cid == b"LIST" and data[p:p + 4] == b"movi":
+            movi = (p + 4, p + size)
+    if not fmt:
+        return 0
+    _, channels, rate, _ = fmt
+    pcm = b"".join(data[p:p + size] for cid, p, size in chunks(data, *movi) if cid[2:] == b"wb")
+    with wave.open(out, "wb") as w:
+        w.setnchannels(channels)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(pcm)
+    return len(pcm) // (2 * channels)
 
 
 def decode(path):
@@ -92,14 +120,19 @@ def to_image(w, h, pix, pal):
 
 def main():
     path, out = sys.argv[1], sys.argv[2]
-    every, check = 60, None
+    every, check, wav = 60, None, None
     args = sys.argv[3:]
     for k in range(0, len(args), 2):
         if args[k] == "--every":
             every = int(args[k + 1])
         elif args[k] == "--check":
             check = args[k + 1]
+        elif args[k] == "--wav":
+            wav = args[k + 1]
     os.makedirs(out, exist_ok=True)
+    if wav:
+        n = extract_wav(path, wav)
+        print(f"{wav}: {n} samples" if n else "no sound track")
     if not check:
         for n, w, h, pix, pal in decode(path):
             if n % every == 0:

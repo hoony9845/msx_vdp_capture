@@ -159,7 +159,7 @@ def write_edge_footprint():
 SW_CENTRE = {"SW1": (85.0, 26.3), "SW2": (99.7, 26.3)}     # body centres
 # LEDs: cathodes towards the top edge, chained to SW1's GND pad by one track
 # (finish_pcb.py); a routing channel stays free next to the module
-LED_X = (66.0, 68.4, 70.8)
+LED_X = (68.0, 70.4, 72.8)
 LED_Y, LED_R_Y = 20.6, 25.2
 PLACE = {
     "J1": (EDGE_PIN1_X - 12 * 2.54, FINGER_Y, 0),
@@ -179,12 +179,52 @@ PLACE = {
     "U4": (84.0, 41.0, 0),           # SD 3.3V regulator
     "C6": (87.6, 41.0, 90),          # its input (VBUS)
     "C7": (84.0, 45.0, 0),           # its output
-    "C8": (78.6, 40.0, 90),          # SD decoupling
+    "C8": (78.6, 44.0, 270),         # SD decoupling, GND pad down
 }
 BACK = {"J2"}                        # parts mounted on the back side
+# audio input: jack at the top-right edge (rotated so the plug enters from the
+# top), the ADC and its parts below it
+PLACE.update({
+    "J3": (114.5, 25.9, 270),        # PJ-320D: snout 0.5mm over the edge
+    "C11": (117.5, 36.0, 270),       # L coupling (jack tip), jack side up
+    "C12": (115.3, 36.0, 270),       # R coupling (jack ring)
+    "U5": (111.0, 43.0, 0),          # PCM1808, VINL/VINR at the top right
+    # next to their pins, signal pad towards the ADC, GND via outwards; the
+    # short power connections are fixed tracks (adc_power_tracks)
+    "C13": (105.2, 40.2, 180),       # VREF 10u       -> pin 1
+    "C16": (105.2, 42.6, 180),       # +5V_A 100n     -> pin 3
+    "C15": (101.0, 45.4, 270),       # +5V_A 10u
+    "R10": (99.0, 45.4, 90),         # +5V -> +5V_A (top pad)
+    "C17": (116.8, 43.0, 0),         # VDD 100n at the MD0/MD1 (+3V3) side
+    "R11": (104.5, 50.0, 0),         # SCKI series resistor
+})
+
+
+def adc_power_tracks(board, fps, add_track):
+    """Fixed short tracks around the PCM1808 (0.65mm pitch): VREF and +5V_A
+    to their capacitors, +5V_A on to C15/R10, VDD (pin 4) under the body to
+    the +3V3 pins 10/11 and C17."""
+    def pad(ref, num):
+        p = next(q for q in fps[ref].Pads() if q.GetNumber() == num)
+        return (pcbnew.ToMM(p.GetPosition().x), pcbnew.ToMM(p.GetPosition().y)), p.GetNet()
+    (c13, vref), (p1, _) = pad("C13", "1"), pad("U5", "1")
+    add_track(board, c13, (p1[0] - 1.15, p1[1]), vref, 0.25)
+    add_track(board, (p1[0] - 1.15, p1[1]), p1, vref, 0.25)
+    (c16, v5a), (p3, _) = pad("C16", "1"), pad("U5", "3")
+    add_track(board, c16, (c16[0] + 0.25, p3[1]), v5a, 0.25)
+    add_track(board, (c16[0] + 0.25, p3[1]), p3, v5a, 0.25)
+    (r10, _), (c15, _) = pad("R10", "2"), pad("C15", "1")
+    x = c16[0] - 0.25                            # leave room for SCKI/LRCK
+    add_track(board, c16, (x, c16[1]), v5a, 0.3)
+    add_track(board, (x, c16[1]), (x, c15[1]), v5a, 0.3)
+    add_track(board, (x, c15[1]), r10, v5a, 0.3)
+    (p4, v33), (p10, _), (p11, _), (c17, _) = pad("U5", "4"), pad("U5", "10"), pad("U5", "11"), pad("C17", "1")
+    add_track(board, p4, p11, v33, 0.25)         # under the body
+    add_track(board, p11, c17, v33, 0.25)
+    add_track(board, (p10[0] + 0.5, p10[1]), (p11[0] + 0.5, p11[1]), v33, 0.25)
 # clock resistor first (nearest the module), then the SD pull-ups
 for i, ref in enumerate(["R6", "R1", "R2", "R3", "R4", "R5"]):
-    PLACE[ref] = (65.5 + 2.2 * i, 40.0, 90)
+    PLACE[ref] = (67.5 + 2.2 * i, 40.0, 90)
 for i, x in enumerate(LED_X):
     PLACE[f"D{2 + i}"] = (x, LED_Y, 270)             # STAT, REC, SD; cathode up
     PLACE[f"R{7 + i}"] = (x, LED_R_Y, 90)            # LED side up
@@ -341,11 +381,14 @@ def main():
             fp.Value().SetVisible(False)        # own silkscreen label is placed instead
         if ref in ("R1", "R2", "R3", "R4", "R5", "R6"):
             x, y, _ = PLACE[ref]
-            t.SetPosition(V(x, y + 2.6))
+            t.SetPosition(V(x, y + (2.6 if ref != "R5" else -2.6)))   # R5: C8 is below it
             t.SetTextAngleDegrees(90)
         if ref in ("D2", "D3", "D4", "R7", "R8", "R9"):
             t.SetVisible(False)                 # the LED labels sit there
-        if ref in ("C6", "C8"):
+        if ref in ("C13", "C15", "C16"):
+            t.SetVisible(False)                 # no room in the ADC column
+            continue
+        if ref in ("C6", "C8", "C11", "C12", "R10"):
             x, y, _ = PLACE[ref]
             t.SetPosition(V(x, y + 2.8))
             t.SetTextAngleDegrees(90)
@@ -391,6 +434,8 @@ def main():
                       [pcbnew.B_Cu], no_tracks=True, no_pour=False, name=f"tmp_gnd_finger_{pin}")
 
     import pcb_helpers
+    adc_power_tracks(board, fps, pcb_helpers.add_track)
+
     # The module's 3V3 pin is on the inner ring; power-width tracks cannot
     # pass between the outer-ring pins (0.84mm gap). Leave with 0.3mm
     # between two rows of pins to C5 just outside the module.
@@ -403,16 +448,21 @@ def main():
 
     # reserve the GND fan-out stubs/vias (added by finish_pcb.py)
     import pcb_helpers
+    other_pads = [p for f in board.GetFootprints() for p in f.Pads() if p.GetNetname() != "GND"]
     for i, (pad, via, layer) in enumerate(pcb_helpers.gnd_fanout_points(board)):
         other = pcbnew.B_Cu if layer == pcbnew.F_Cu else pcbnew.F_Cu
         px, py = pcbnew.ToMM(pad.x), pcbnew.ToMM(pad.y)
         vx, vy = pcbnew.ToMM(via.x), pcbnew.ToMM(via.y)
-        h = 0.45
+        # fine-pitch neighbours (TSSOP): a narrow reservation, or it would
+        # cover the pads next to the GND pin
+        fine = any((q.GetPosition() - pad).EuclideanNorm() < pcbnew.FromMM(0.8) for q in other_pads)
+        h = 0.25 if fine else 0.45
         add_rule_area(board, [(min(px, vx) - h, min(py, vy) - h), (max(px, vx) + h, min(py, vy) - h),
                               (max(px, vx) + h, max(py, vy) + h), (min(px, vx) - h, max(py, vy) + h)],
                       [layer], no_tracks=True, no_pour=False, name=f"tmp_fanout_{i}")
-        add_rule_area(board, [(vx - h, vy - h), (vx + h, vy - h), (vx + h, vy + h), (vx - h, vy + h)],
-                      [other], no_tracks=True, no_pour=False, name=f"tmp_fanout_b_{i}")
+        hv = 0.45                                  # the via itself: full clearance, both sides
+        add_rule_area(board, [(vx - hv, vy - hv), (vx + hv, vy - hv), (vx + hv, vy + hv), (vx - hv, vy + hv)],
+                      [pcbnew.F_Cu, pcbnew.B_Cu], no_tracks=True, no_pour=False, name=f"tmp_fanout_b_{i}")
 
     # Gold fingers may only be entered from above: no tracks between the
     # fingers, beside the outer fingers, or below their ends.
@@ -438,9 +488,10 @@ def main():
     for x, label in zip(LED_X, ("STAT", "REC", "SD")):
         add_text(board, label, x, 30.0, 0.8, angle=90)
     add_text(board, "microSD (back)", PLACE["J2"][0], 37.2, 0.8, layer=pcbnew.B_SilkS)
-    add_text(board, "MSX VDP CAPTURE", 111.0, 49.0, 1.2, bold=True)
-    add_text(board, "RP2350B (Core2350B) rev 0.1", 111.0, 51.1, 0.8)
-    add_text(board, "hoony9845@gmail.com", 111.0, 52.9, 0.8)
+    add_text(board, "AUDIO IN", PLACE["J3"][0], 33.6, 0.9, bold=True)
+    add_text(board, "MSX VDP CAPTURE", 110.5, 59.0, 1.2, bold=True)
+    add_text(board, "RP2350B (Core2350B) rev 0.2", 110.5, 61.1, 0.8)
+    add_text(board, "hoony9845@gmail.com", 110.5, 62.9, 0.8)
     add_text(board, "Waveshare Core2350B (on pin headers)", 50.0, 50.2, 0.9)
     add_text(board, "LABEL SIDE / PINS 2-50", 75.2, 72.0, 0.9)
     add_text(board, "PINS 1-49", 75.2, 72.0, 0.9, layer=pcbnew.B_SilkS)

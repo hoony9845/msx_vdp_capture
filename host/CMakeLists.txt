@@ -15,5 +15,5 @@ target_link_libraries(replay capcore)
 target_compile_options(replay PRIVATE -Wall -Wextra -O2)
 
 add_executable(test_capture test_capture.c)
-target_link_libraries(test_capture capcore)
+target_link_libraries(test_capture capcore m)
 target_compile_options(test_capture PRIVATE -Wall -Wextra -O2)

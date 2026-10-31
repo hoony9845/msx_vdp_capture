@@ -31,7 +31,10 @@ static const char default_ini[] =
     "shot=native\r\n"
     "; MSX software control: OUT (port),1 = screenshot, OUT (port),2 = start/stop\r\n"
     "; recording. none or a free port in hex, e.g. 2E\r\n"
-    "ctrl_port=none\r\n";
+    "ctrl_port=none\r\n"
+    "; sound from the AUDIO IN jack: stereo, mono (left/tip channel only, for\r\n"
+    "; a mono cable) or off\r\n"
+    "audio=stereo\r\n";
 
 void config_defaults(config_t *c) {
     c->vdp_port = 0x98;
@@ -42,6 +45,7 @@ void config_defaults(config_t *c) {
     c->key_interval = 120;
     c->shot_double = false;
     c->ctrl_port = -1;
+    c->audio = AUDIO_STEREO;
 }
 
 static char *trim(char *s) {
@@ -68,6 +72,8 @@ static void set(config_t *c, const char *k, const char *v) {
         c->key_interval = n < 1 ? 1 : n > 3000 ? 3000 : (unsigned)n;
     } else if (!strcmp(k, "shot")) {
         c->shot_double = !strcmp(v, "double");
+    } else if (!strcmp(k, "audio")) {
+        c->audio = !strcmp(v, "off") ? AUDIO_OFF : !strcmp(v, "mono") ? AUDIO_MONO : AUDIO_STEREO;
     } else if (!strcmp(k, "ctrl_port")) {
         c->ctrl_port = !strcmp(v, "none") || !*v ? -1 : (int)strtoul(v, NULL, 16);
     }

@@ -18,6 +18,7 @@ set(FATFS_DIR ${CMAKE_CURRENT_LIST_DIR}/lib/fatfs)
 add_executable(msx_vdp_capture
     src/main.c
     src/bus.c
+    src/audio.c
     src/storage.c
     src/sd_spi.c
     src/diskio.c
@@ -37,6 +38,7 @@ add_executable(msx_vdp_capture
 )
 
 pico_generate_pio_header(msx_vdp_capture ${CMAKE_CURRENT_LIST_DIR}/src/bus.pio)
+pico_generate_pio_header(msx_vdp_capture ${CMAKE_CURRENT_LIST_DIR}/src/audio.pio)
 
 target_include_directories(msx_vdp_capture PRIVATE src ${CORE_DIR} ${FATFS_DIR})
 target_compile_definitions(msx_vdp_capture PRIVATE

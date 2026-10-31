@@ -29,6 +29,13 @@
 #define PIN_SD_CD    36     /* card detect switch, low = card present */
 #define SD_SPI       spi0
 
+/* ---- audio ADC (PCM1808, master mode) ----
+ * BCK, LRCK, DOUT must stay consecutive (audio.pio hard-codes BCK/LRCK). */
+#define PIN_ADC_SCKI 24     /* GPOUT2: clk_sys / 20 = 12MHz system clock */
+#define PIN_ADC_BCK  26
+#define PIN_ADC_LRCK 27
+#define PIN_ADC_DOUT 28
+
 /* ---- user interface ---- */
 #define PIN_BTN_SHOT 37     /* 12mm tact switch to GND */
 #define PIN_BTN_REC  38

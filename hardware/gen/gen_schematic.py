@@ -49,7 +49,7 @@ def custom_symbol_text(name, lib_prefix):
     bottom = top - (rows - 1) * GRID
     body_top, body_bot = top + GRID, bottom - GRID
     full = lib_prefix + name
-    ref = {"MSX_Cartridge": "J", "MicroSD_DM3AT": "J", "Core2350B": "M"}.get(name, "U")
+    ref = {"MSX_Cartridge": "J", "MicroSD_DM3AT": "J", "AudioJack_TRRS": "J", "Core2350B": "M"}.get(name, "U")
     font = "(effects (font (size 1.27 1.27)))"
     lines = [
         f"(symbol {q(full)} (pin_names (offset 1.016)) (exclude_from_sim no) (in_bom yes) (on_board yes)",
@@ -125,6 +125,13 @@ PLACE["SW1"] = (330.2, 226.06)
 PLACE["SW2"] = (360.68, 226.06)
 for i, ref in enumerate(["C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8"]):
     PLACE[ref] = (30.48 + i * 15.24, 248.92)
+# audio input (bottom middle of the sheet)
+PLACE.update({"J3": (190.5, 248.92), "U5": (241.3, 243.84), "R10": (210.82, 271.78),
+              "R11": (284.48, 233.68)})
+for i, ref in enumerate(["C11", "C12"]):
+    PLACE[ref] = (208.28 + i * 7.62, 233.68)
+for i, ref in enumerate(["C13", "C15", "C16", "C17"]):
+    PLACE[ref] = (180.34 + i * 12.7, 271.78)
 MODULE_NAME = "Waveshare Core2350B"
 
 items = []            # schematic body items
@@ -290,6 +297,8 @@ text("micro SD in SPI mode (SPI0), own 3.3V regulator U4", 320.04, 45.72, 1.5)
 text("Status LEDs: STAT (green), REC (red), SD (yellow)", 309.88, 167.64, 1.5)
 text("12mm tact switches: SHOT (screenshot), REC (start/stop recording)", 309.88, 215.9, 1.5)
 text("Decoupling: 100n per IC, 10u bulk on +5V, +3V3, VBUS and +3V3_SD", 20.32, 236.22, 1.5)
+text("Audio in: PCM1808 master 256 fs, SCKI = clk_sys/20 = 12MHz (GP24 GPOUT2) -> fs 46.875kHz, I2S to GP26-28",
+     160.02, 215.9, 1.5)
 text("Core2350B: firmware upload and serial console via the module FFC + Waveshare USB adapter.",
      20.32, 266.7, 1.5)
 text("D1 keeps USB power out of the MSX. Mount the module on pin headers (PSRAM on its back).",
@@ -302,7 +311,7 @@ sch = [
     "(kicad_sch (version 20231120) (generator \"eeschema\") (generator_version \"8.0\")",
     f"  (uuid {q(root_uuid)})",
     "  (paper \"A3\")",
-    f"  (title_block (title \"MSX VDP Capture Cartridge (RP2350, {MODULE_NAME})\") (rev \"0.1\") "
+    f"  (title_block (title \"MSX VDP Capture Cartridge (RP2350, {MODULE_NAME})\") (rev \"0.2\") "
     "(comment 1 \"Generated from hardware/gen/design.py\"))",
     "  (lib_symbols",
     *["    " + lib_texts[l].replace("\n", "\n    ") for l in lib_ids],

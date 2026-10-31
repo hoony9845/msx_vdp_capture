@@ -17,7 +17,10 @@ typedef struct {
     unsigned key_interval;      /* keyframe=120 */
     bool     shot_double;       /* shot=native  native | double (512 x 424) */
     int      ctrl_port;         /* ctrl_port=none  hex port, -1 = none */
+    int      audio;             /* audio=stereo stereo | mono | off */
 } config_t;
+
+enum { AUDIO_OFF = 0, AUDIO_MONO, AUDIO_STEREO };
 
 extern config_t config;
 

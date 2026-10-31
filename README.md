@@ -1,7 +1,7 @@
 # MSX VDP 캡쳐 카트리지 (RP2350B)
 
-MSX1 / MSX2 / MSX2+ / turbo R의 **실행 중인 화면을 PNG 스크린샷이나 AVI 동영상으로 SD 카드에 저장**하는 카트리지.
-버튼 두 개(SHOT, REC)와 상태 LED 세 개가 있다.
+MSX1 / MSX2 / MSX2+ / turbo R의 **실행 중인 화면을 PNG 스크린샷이나 AVI 동영상(소리 포함)으로 SD 카드에 저장**하는 카트리지.
+버튼 두 개(SHOT, REC)와 상태 LED 세 개, 오디오 입력 단자가 있다.
 
 MSX 슬롯에는 영상 신호가 없다. 그래서 이 카트리지는 CPU가 VDP 포트(98h–9Bh)에 보내는 I/O를 **엿들어서**
 RP2350 안에 MSX의 VDP(V9958 호환, V9938/TMS9918 포함)를 똑같이 다시 만들고, 각 줄을 그 줄이 화면에 나갈 때의 레지스터로 그린다.
@@ -14,6 +14,7 @@ RP2350 안에 MSX의 VDP(V9958 호환, V9938/TMS9918 포함)를 똑같이 다시
 ## 사용법
 
 1. MSX 전원을 끈 상태에서 카트리지를 꽂는다. micro SD 카드(FAT32 또는 exFAT)를 넣는다.
+   소리도 녹음하려면 MSX의 오디오 출력을 카트리지의 **AUDIO IN**(3.5mm)에 케이블로 연결한다.
 2. 전원을 켠다. STAT LED(녹색)가 켜지면 준비 완료.
 3. **SHOT** 버튼: 다음 프레임을 `MSXCAP/SHOTnnnn.PNG`로 저장 (저장되면 STAT LED가 잠깐 깜빡임)
 4. **REC** 버튼: 녹화 시작/정지 → `MSXCAP/VIDnnnn.AVI` (녹화 중 REC LED 켜짐, 1GB마다 다음 파일로 이어짐)
@@ -30,13 +31,16 @@ RP2350 안에 MSX의 VDP(V9958 호환, V9938/TMS9918 포함)를 똑같이 다시
 | `keyframe` | `120` | 키 프레임 간격 (플레이어에서 탐색 단위) |
 | `shot` | `native` | `native` (256/512 × 192/212) / `double` (512 × 384/424, 4:3에 가까움) |
 | `ctrl_port` | `none` | MSX 프로그램에서 제어: `OUT (port),1` = 스크린샷, `OUT (port),2` = 녹화 시작/정지 |
+| `audio` | `stereo` | AUDIO IN의 소리: `stereo` / `mono` (왼쪽=팁 채널만, 모노 케이블용) / `off` |
 
 USB(모듈 FFC + Waveshare USB 어댑터)를 연결하면 시리얼 콘솔에서 `shot`, `rec`, `stat` 명령을 쓸 수 있다.
 
 ## 출력 형식
 
 - **스크린샷**: PNG, 24비트 RGB, VDP의 실제 해상도 (256×192/212, 512×212, 인터레이스는 ×424). 색은 VDP 팔레트 값 그대로(감마 보정 없음).
-- **동영상**: AVI, **Microsoft RLE8** (`mrle`) + 팔레트 변경 청크, 소리 없음.
+- **동영상**: AVI, **Microsoft RLE8** (`mrle`) + 팔레트 변경 청크, 소리는 **16비트 PCM**(46.875kHz 근처, 실측 레이트로 기록).
+  - 녹화를 시작할 때 AUDIO IN에 ADC 신호가 없으면(PCM1808 미장착 등) 소리 트랙 없이 녹화한다.
+  - 소리는 MSX가 실제로 내는 것 전부다(PSG, SCC, FM, PCM). 자세한 내용은 [docs/hardware.md](docs/hardware.md#오디오-입력).
   - 화면 크기 256×212 또는 512×212 (192줄 모드는 위아래 테두리색으로 채워 가운데). 프레임 속도는 VDP와 같다(NTSC 59.92, PAL 50.16).
   - 키 프레임 사이에 나오는 색이 256색 이하면 **원본과 색까지 똑같다** (YJK/YAE 화면을 빼면 항상). 넘치면 6×7×6 색 큐브로 바꾼다.
   - 바뀐 부분만 저장하므로 보통 게임 화면은 1–20KB/프레임이다.
@@ -60,6 +64,7 @@ core/        이식 가능한 C (Pico SDK 의존성 없음, PC 테스트와 펌�
 firmware/    RP2350 펌웨어 (pico-sdk 2.1, FatFs R0.15a)
   src/bus.pio    I/O 사이클 스누퍼 (/IORQ마다 A0-A7, D0-D7, /RD, /WR 샘플)
   src/bus.c      core1: DMA 링버퍼 → snoop, CLOCK 계수(PWM), /INT 동기, 줄 대기열
+  src/audio.pio  PCM1808 I2S 수신, audio.c: DMA 링 → PSRAM FIFO (줄 인터럽트에서)
   src/main.c     core0: 줄 인터럽트에서 렌더/인코드, 메인 루프에서 버튼·LED·SD
   src/storage.c  SD 마운트, PNG/AVI 쓰기, PSRAM 프레임 슬롯
   src/sd_spi.c   SD SPI 드라이버 (DMA)
@@ -79,6 +84,7 @@ CLOCK  ─► PWM 계수 ─► core1: 228클럭마다 한 줄 ─► 줄 스냅
 core0 인터럽트: 스냅샷 + 현재 VRAM으로 한 줄 렌더 ─► 스크린샷 버퍼 (PSRAM)
                                                 └► RLE8 인코더 ─► 프레임 슬롯 (PSRAM)
 core0 메인 루프: 슬롯 ─► AVI 파일, 스크린샷 ─► PNG 파일 (FatFs, SPI DMA)
+AUDIO IN ─► PCM1808 ─► PIO(I2S) ─► DMA ─► 8KB 링 ─► core0 인터럽트 ─► PSRAM FIFO ─► AVI (프레임마다)
 ```
 
 - core1이 줄 경계마다 레지스터를 찍어 두므로, 줄 인터럽트로 레지스터를 바꾸는 화면 분할이 정확히 그 줄에서 바뀐다.
@@ -125,6 +131,8 @@ openMSX 16 설치는 msx_v9990의 `tools/compare/openmsx_env.sh` 머리말 참�
 | 같은 실행의 AVI (390프레임) | 재생 화면 13/13 프레임 일치, ffmpeg 7.0 디코딩 결과와 우리 디코더 결과 일치 |
 | openMSX C-BIOS MSX1 부팅 화면 (TMS9929 PAL, 팔레트 미설정 → TMS 색, `/INT` 주기로 50Hz 판정) | 스크린샷 5/5 도트 단위 일치 |
 | 인코더 단위 테스트 | 16색/256색 정확, 변경 없는 프레임 2바이트, 오버플로 → 큐브 → 복귀 |
+| 소리가 든 AVI (`test_capture`) | ffmpeg 7.0: 영상 59.92fps + PCM 46870Hz 스테레오로 인식, 두 스트림 길이 일치(2.003초), 440/880Hz 그대로 |
+| I2S 수신 비트 정렬 (PIO 프로그램과 같은 순서의 모델) | PCM1808 규격 파형 49프레임 24→16비트 변환 일치 |
 | 펌웨어 | 경고 없이 빌드, SRAM 사용 476KB / 512KB (코드 포함) |
 | PCB | ERC 0, DRC 0 (회로도 일치 검사 포함), 미연결 0, 자동 배선 100% |
 | **실기** | **미검증** — 아래 "다음 단계" |
@@ -135,7 +143,7 @@ openMSX 16 설치는 msx_v9990의 `tools/compare/openmsx_env.sh` 머리말 참�
 2. MSX2 BIOS 부팅 화면 스크린샷 → 실제 화면과 비교
 3. 512도트 모드 60fps 녹화 시 core0 부하 측정 (프레임 누락이면 `fps=half`)
 4. SD 카드별 쓰기 속도 확인 (REC LED 깜빡임 = 누락)
-5. (선택) PSG(A0h/A1h) 쓰기를 엿들어 AY-3-8910 에뮬레이션으로 AVI에 소리 넣기
+5. 소리: `stat`으로 "ADC running" 확인, 녹화 후 측정 레이트(46875Hz 근처)와 싱크 확인
 
 ## 참고
 

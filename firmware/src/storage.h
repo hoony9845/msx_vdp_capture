@@ -12,8 +12,9 @@
 
 #define CAPTURE_DIR "/MSXCAP"
 
-/* psram/psram_size: the pool for the screenshot buffer and the frame slots */
-void storage_init(capture_t *cap, uint8_t *psram, size_t psram_size);
+/* psram/psram_size: the pool for the screenshot buffer, the audio FIFO and
+ * the frame slots. Returns the audio FIFO (for audio_init) and its size. */
+uint32_t *storage_init(capture_t *cap, uint8_t *psram, size_t psram_size, uint32_t *audio_entries);
 /* Call from the main loop: card detect, mounting, file writing. */
 void storage_poll(void);
 

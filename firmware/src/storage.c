@@ -9,12 +9,20 @@
  * File rotation: an AVI is closed at ~1GB. The next file has to start with
  * a key frame, so the writer asks for one and keeps appending to the old
  * file until it arrives.
+ *
+ * Audio: every slot carries the audio sample count at the start of its
+ * frame. Before a frame goes into the file, the audio up to that point is
+ * written from the PSRAM FIFO (audio.c), so the two streams start and end
+ * together and the file is interleaved frame by frame. The ADC runs on the
+ * RP2350's crystal, the frames on the MSX's: at the end the sample rate is
+ * measured against the frame rate and written into the header.
  */
 #include <stdio.h>
 #include <string.h>
 #include "pico/stdlib.h"
 #include "hardware/sync.h"
 #include "ff.h"
+#include "audio.h"
 #include "avi.h"
 #include "bus.h"
 #include "config.h"
@@ -122,6 +130,11 @@ static unsigned rec_w;
 static bool rotate_pending;
 static uint32_t lost_mark, lost_mark_ms;
 static bool dropping;
+static bool rec_audio, audio_started;
+static unsigned rec_channels;
+static uint32_t audio_rd;                 /* next audio sample to write */
+static uint32_t audio_lost;
+static int16_t audio_buf[2 * 1024];
 
 bool storage_mounted(void) { return mounted; }
 bool storage_error(void) { return card_error; }
@@ -166,10 +179,15 @@ static void unmount(void) {
     mounted = false;
 }
 
-void storage_init(capture_t *c, uint8_t *psram, size_t psram_size) {
+uint32_t *storage_init(capture_t *c, uint8_t *psram, size_t psram_size, uint32_t *audio_entries) {
     cap = c;
     shot_buf = (uint16_t *)psram;
     size_t used = CAPTURE_SHOT_W * CAPTURE_SHOT_H * 2u;
+    /* audio FIFO: 5.6s on an 8MB PSRAM, 1.4s on 2MB */
+    uint32_t entries = psram_size >= 8u * 1024u * 1024u ? 262144u : 65536u;
+    uint32_t *fifo = (uint32_t *)(psram + used);
+    used += entries * 4u;
+    *audio_entries = entries;
     size_t slot_size = (sizeof(capture_slot_t) + VIDENC_FRAME_MAX(VIDENC_MAX_W, VIDENC_MAX_H) + 31u) & ~31u;
     nslots = 0;
     while (nslots < MAX_SLOTS && used + slot_size <= psram_size) {
@@ -181,9 +199,11 @@ void storage_init(capture_t *c, uint8_t *psram, size_t psram_size) {
     c->slot_get = slot_get;
     c->slot_put = slot_put;
     c->slot_cap = VIDENC_FRAME_MAX(VIDENC_MAX_W, VIDENC_MAX_H);
-    printf("PSRAM: screenshot buffer + %u frame slots of %u KB\n", nslots, (unsigned)(slot_size / 1024));
+    printf("PSRAM: screenshot buffer, audio FIFO %u KB, %u frame slots of %u KB\n",
+           (unsigned)(entries / 256u), nslots, (unsigned)(slot_size / 1024));
     sd_set_activity_cb(ui_sd_activity);
     sd_pins_init();
+    return fifo;
 }
 
 /* ---- screenshots -------------------------------------------------------- */
@@ -260,12 +280,46 @@ static bool open_avi(void) {
     uint32_t scale = 1368u * (pal ? SNOOP_LINES_PAL : SNOOP_LINES_NTSC) * config.fps_div;
     avi_io_t io = { &avi_file, bf_write, bf_read, bf_seek };
     avi_io_t ix = { &idx_file, bf_write, bf_read, bf_seek };
-    avi_begin(&avi, io, ix, rec_w, CAPTURE_VIDEO_H, 21477270u, scale);
-    printf("recording %s (%ux%u, %s)\n", avi_name, rec_w, CAPTURE_VIDEO_H, pal ? "50Hz" : "60Hz");
+    avi_begin(&avi, io, ix, rec_w, CAPTURE_VIDEO_H, 21477270u, scale,
+              rec_audio ? AUDIO_RATE : 0, rec_channels);
+    printf("recording %s (%ux%u, %s, audio %s)\n", avi_name, rec_w, CAPTURE_VIDEO_H,
+           pal ? "50Hz" : "60Hz", !rec_audio ? "off" : rec_channels == 1 ? "mono" : "stereo");
     return avi.error == 0;
 }
 
+/* Audio samples up to the absolute count `upto` into the file. Samples the
+ * FIFO has already lost (the card stalled for seconds) become silence, so
+ * the sound stays in sync. */
+static void write_audio_upto(uint32_t upto) {
+    if (!rec_audio || !audio_started) return;
+    while ((int32_t)(upto - audio_rd) > 0 && !avi.error) {
+        uint32_t n = upto - audio_rd;
+        if (n > 1024u) n = 1024u;
+        bool lost = audio_count() - audio_rd > audio_fifo_entries() - 2048u;
+        for (uint32_t i = 0; i < n; i++) {
+            uint32_t v = lost ? 0 : audio_fifo[(audio_rd + i) & audio_fifo_mask];
+            if (rec_channels == 1) {
+                audio_buf[i] = (int16_t)(uint16_t)v;                /* left (tip) only */
+            } else {
+                audio_buf[2 * i] = (int16_t)(uint16_t)v;
+                audio_buf[2 * i + 1] = (int16_t)(uint16_t)(v >> 16);
+            }
+        }
+        if (lost) audio_lost += n;
+        avi_audio(&avi, audio_buf, n);
+        audio_rd += n;
+    }
+}
+
 static bool close_avi(void) {
+    /* the ADC's real rate, measured against the MSX's frame rate */
+    if (avi.audio_rate && avi.frames && avi.audio_frames) {
+        uint64_t rate = ((uint64_t)avi.audio_frames * 21477270u * 2u / ((uint64_t)avi.frames * avi.scale) + 1u) / 2u;
+        if (rate > AUDIO_RATE - AUDIO_RATE / 50u && rate < AUDIO_RATE + AUDIO_RATE / 50u)
+            avi_set_audio_rate(&avi, (uint32_t)rate);
+        printf("audio: %lu samples, %lu Hz measured, %lu lost\n", (unsigned long)avi.audio_frames,
+               (unsigned long)rate, (unsigned long)audio_lost);
+    }
     int err = avi_end(&avi);
     if (bf_flush(&avi_file)) err = -1;
     if (f_close(&avi_file.f) != FR_OK) err = -1;
@@ -279,6 +333,10 @@ static bool close_avi(void) {
 static void start_recording(void) {
     if (!mounted || rec_state != R_IDLE) return;
     rec_w = config.width ? config.width : (capture_mode_hires(snoop.vdp.regs) ? 512 : 256);
+    rec_audio = config.audio != AUDIO_OFF && audio_active();
+    rec_channels = config.audio == AUDIO_MONO ? 1 : 2;
+    audio_started = false;
+    audio_lost = 0;
     if (!open_avi()) {
         card_error = true;
         return;
@@ -304,6 +362,11 @@ void storage_toggle_recording(void) {
 }
 
 static void write_slot(capture_slot_t *s) {
+    if (!audio_started) {
+        audio_rd = cap->rec_audio_start;    /* set when the first frame began */
+        audio_started = true;
+    }
+    write_audio_upto(s->audio_pos);          /* the sound before this frame */
     if (rotate_pending && s->key) {
         close_avi();
         rotate_pending = false;
@@ -343,6 +406,7 @@ static void service_recording(void) {
 
     if (rec_state == R_STOPPING && (cap->rec == REC_STOPPED || cap->rec == REC_OFF) &&
         ready_tail == ready_head && !cap->slot) {
+        if (cap->rec == REC_STOPPED && !card_error) write_audio_upto(cap->rec_audio_end);
         if (!close_avi()) card_error = true;
         cap->rec = REC_OFF;
         rec_state = R_IDLE;
