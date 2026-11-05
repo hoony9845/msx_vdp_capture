@@ -185,9 +185,11 @@ BACK = {"J2"}                        # parts mounted on the back side
 # audio input: jack at the top-right edge (rotated so the plug enters from the
 # top), the ADC and its parts below it
 PLACE.update({
-    "J3": (114.5, 25.9, 270),        # PJ-320D: snout 0.5mm over the edge
-    "C11": (117.5, 36.0, 270),       # L coupling (jack tip), jack side up
-    "C12": (115.3, 36.0, 270),       # R coupling (jack ring)
+    # SJ1-3523N (THT), rotated 180 so the snout points up: snout 0.5mm over
+    # the edge, tip pin at the left (x - 5), ring pin at the right (x + 5)
+    "J3": (113.9, 18.038 + 5.8, 180),
+    "C11": (115.3, 36.0, 270),       # L coupling (jack tip), jack side up
+    "C12": (117.5, 36.0, 270),       # R coupling (jack ring)
     "U5": (111.0, 43.0, 0),          # PCM1808, VINL/VINR at the top right
     # next to their pins, signal pad towards the ADC, GND via outwards; the
     # short power connections are fixed tracks (adc_power_tracks)
@@ -266,6 +268,14 @@ def load_footprint(fpid):
     if fp is None:
         raise SystemExit(f"footprint not found: {fpid}")
     fp.SetFPID(pcbnew.LIB_ID(lib, name))
+    if lib != design.LIB:
+        # some library parts (CUI SJ1-3523N) carry their own board-edge notch
+        # on Edge.Cuts and are excluded from the BOM; the outline here is ours
+        # and every standard-library part goes into the BOM
+        for item in list(fp.GraphicalItems()):
+            if item.GetLayer() == pcbnew.Edge_Cuts:
+                fp.Remove(item)
+        fp.SetExcludedFromBOM(False)
     return fp
 
 

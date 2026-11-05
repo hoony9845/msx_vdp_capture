@@ -71,9 +71,9 @@ SYMBOLS = {
          ("3", "VCC", PI), ("4", "VDD", PI), None, ("2", "AGND", PI), ("5", "DGND", PI)],
         [("6", "SCKI", I), ("7", "LRCK", B), ("8", "BCK", B), ("9", "DOUT", O), None,
          ("10", "MD0", I), ("11", "MD1", I), ("12", "FMT", I)]),
-    "AudioJack_TRRS": ("3.5mm audio jack, 4 contacts (PJ-320D-4A): T, R1, R2, S",
-        [("T", "T", P), ("R1", "R1", P)],
-        [("R2", "R2", P), ("S", "S", P)]),
+    "AudioJack_TRS": ("3.5mm stereo audio jack, through-hole (CUI SJ1-3523N): T, R, S",
+        [("T", "T", P), ("R", "R", P)],
+        [("S", "S", P)]),
     "MSX_Cartridge": ("MSX cartridge edge connector (50 pins, 2.54mm)",
         [(str(n), MSX_SLOT[n], P) for n in range(1, 50, 2)],
         [(str(n), MSX_SLOT[n], P) for n in range(2, 51, 2)]),
@@ -217,13 +217,13 @@ comp("SW1", "Switch:SW_Push", "SHOT", "Button_Switch_THT:SW_PUSH-12mm", "TS-1212
 comp("SW2", "Switch:SW_Push", "REC", "Button_Switch_THT:SW_PUSH-12mm", "TS-1212 (12x12mm)",
      {"1": "BTN_REC", "2": "GND"}, description="Record start/stop button")
 
-# Audio input: MSX audio out -> J3 (3.5mm, tip = L, ring = R; a 3-pole plug
-# shorts R2 and S together, both GND) -> 1u coupling -> U5 PCM1808 (inputs
+# Audio input: MSX audio out -> J3 (3.5mm stereo THT jack, tip = L, ring = R,
+# sleeve = GND) -> 1u coupling -> U5 PCM1808 (inputs
 # biased at VREF inside, 3Vpp full scale at 5V). Master mode, 256 fs: the
 # RP2350 gives SCKI = clk_sys / 20 = 12MHz (GPOUT2 on GP24), the ADC drives
 # BCK/LRCK, fs = 46.875kHz. I2S format (FMT low).
-comp("J3", f"{LIB}:AudioJack_TRRS", "AUDIO IN", "Connector_Audio:Jack_3.5mm_KoreanHropartsElec_PJ-320D-4A_Horizontal",
-     "PJ-320D-4A", {"T": "AUDIO_L", "R1": "AUDIO_R", "R2": "GND", "S": "GND"},
+comp("J3", f"{LIB}:AudioJack_TRS", "AUDIO IN", "Connector_Audio:Jack_3.5mm_CUI_SJ1-3523N_Horizontal",
+     "SJ1-3523N", {"T": "AUDIO_L", "R": "AUDIO_R", "S": "GND"},
      description="Audio input from the MSX (line level)")
 comp("C11", "Device:C", "1u", FP_C, "CL21B105KBFNNNE", {"1": "AUDIO_L", "2": "ADC_VINL"})
 comp("C12", "Device:C", "1u", FP_C, "CL21B105KBFNNNE", {"1": "AUDIO_R", "2": "ADC_VINR"})

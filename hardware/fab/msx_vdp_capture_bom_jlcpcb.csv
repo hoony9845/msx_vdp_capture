@@ -7,7 +7,7 @@ green,D2,LED_0805_2012Metric,KT-0805G,,1,
 red,D3,LED_0805_2012Metric,KT-0805R,,1,
 yellow,D4,LED_0805_2012Metric,KT-0805Y,,1,
 microSD,J2,microSD_HC_Hirose_DM3AT-SF-PEJM5,DM3AT-SF-PEJM5,,1,"Hirose DM3AT-SF-PEJM5 micro SD - BOTTOM side, behind the LEDs (card slot at the top edge)"
-AUDIO IN,J3,Jack_3.5mm_KoreanHropartsElec_PJ-320D-4A_Horizontal,PJ-320D-4A,,1,
+AUDIO IN,J3,Jack_3.5mm_CUI_SJ1-3523N_Horizontal,SJ1-3523N,,1,"CUI SJ1-3523N 3.5mm stereo jack, THT - hand-soldered (snout at the top edge)"
 Waveshare Core2350B,M1,Waveshare_Core2350B,Core2350B2,,1,"Waveshare Core2350B1/B2 (PSRAM version) on 4x 2x8 2.54mm pin headers (PSRAM on its back) - hand-mounted, not assembled by JLCPCB"
 10k,"R1,R2,R3,R4,R5",R_0805_2012Metric,0805W8F1002T5E,,5,
 33,"R6,R11",R_0805_2012Metric,0805W8F330JT5E,,2,

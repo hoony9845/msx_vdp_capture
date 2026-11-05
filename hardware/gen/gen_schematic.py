@@ -49,7 +49,7 @@ def custom_symbol_text(name, lib_prefix):
     bottom = top - (rows - 1) * GRID
     body_top, body_bot = top + GRID, bottom - GRID
     full = lib_prefix + name
-    ref = {"MSX_Cartridge": "J", "MicroSD_DM3AT": "J", "AudioJack_TRRS": "J", "Core2350B": "M"}.get(name, "U")
+    ref = {"MSX_Cartridge": "J", "MicroSD_DM3AT": "J", "AudioJack_TRS": "J", "Core2350B": "M"}.get(name, "U")
     font = "(effects (font (size 1.27 1.27)))"
     lines = [
         f"(symbol {q(full)} (pin_names (offset 1.016)) (exclude_from_sim no) (in_bom yes) (on_board yes)",

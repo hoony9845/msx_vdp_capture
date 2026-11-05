@@ -4,7 +4,7 @@ Waveshare Core2350B(B1/B2)를 얹는 MSX 카트리지 기판. 회로 설명은 [
 생성 파이프라인, 외곽선(Overrich 케이스용), 엣지 커넥터, Core2350B 풋프린트는 msx_v9990 `fab_core2350b`(rev 0.3)와 같다.
 
 - 2층, 1.6mm, 101.09 × 64.77 mm (엣지 탭 64.79 × 11.89 mm)
-- 위쪽 가장자리 (앞면): 왼쪽부터 LED 3개(STAT/REC/SD) → SW1 SHOT → SW2 REC (12mm 택트) → J3 AUDIO IN (3.5mm, 플러그가 위에서 꽂힘)
+- 위쪽 가장자리 (앞면): 왼쪽부터 LED 3개(STAT/REC/SD) → SW1 SHOT → SW2 REC (12mm 택트) → J3 AUDIO IN (3.5mm 스루홀 CUI SJ1-3523N, 플러그가 위에서 꽂힘)
 - **micro SD는 뒷면**, 앞면 LED 바로 뒤쪽(기판 폭의 가운데쯤, x 63–79mm)에 있다. 카드 입구가 위쪽 가장자리를 향한다
 - 가운데: Core2350B(핀헤더로 띄워서), LED 아래쪽에 SD 풀업과 3.3V 레귤레이터, 오디오 잭 아래에 오디오 ADC(U5 PCM1808)
 - **rev 0.2**: 오디오 입력 추가 (J3, U5 PCM1808, C11–C13, C15–C17, R10, R11). GPIO 24/26/27/28 사용
@@ -48,14 +48,14 @@ cd hardware && ./build.sh      # 수 분 (자동 배선 포함)
 | Min via hole / track | 0.3 mm / 0.15 mm |
 
 SMT 조립: `fab/*_bom_jlcpcb.csv`, `fab/*_cpl_jlcpcb.csv`. LCSC 번호 칸은 비워 두었다(MPN으로 검색해 채울 것).
-M1(Core2350B), SW1/SW2(12mm 스루홀)는 손으로 장착한다.
+M1(Core2350B), SW1/SW2(12mm 스루홀), J3(오디오 잭, 스루홀)은 손으로 장착한다.
 J2(micro SD)는 **뒷면(Bottom)** 부품이다. JLC에 맡기면 양면 조립 비용이 붙으므로, 앞면만 조립을 맡기고 J2를 손으로 납땜하는 편이 싸다.
 
 ## 조립 순서
 
-1. 앞면 SMD: U1–U5, R1–R11, C1–C13, C15–C17, D1(캐소드 띠가 모듈 쪽), D2–D4(LED 방향 확인), J3(오디오 잭)
+1. 앞면 SMD: U1–U5, R1–R11, C1–C13, C15–C17, D1(캐소드 띠가 모듈 쪽), D2–D4(LED 방향 확인)
 2. 뒷면 SMD: J2(micro SD, 카드 입구가 위쪽 가장자리)
-3. SW1, SW2 (12×12mm 택트 스위치)
+3. SW1, SW2 (12×12mm 택트 스위치), J3 (3.5mm 오디오 잭, 스루홀)
 4. M1: 2×8 핀헤더 4개로 띄워서 장착 (모듈 뒷면에 PSRAM, 모듈 아래로 배선이 지나감)
 5. 펌웨어 기록(USB 어댑터 + BOOTSEL) 후 MSX 전원을 끄고 삽입. "LABEL SIDE / PINS 2-50" 면이 라벨 방향
 
