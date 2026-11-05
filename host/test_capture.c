@@ -135,7 +135,7 @@ static void count_line(void *ctx, snoop_t *s, unsigned line) {
     else lines_seen++;
 }
 
-static uint8_t vram[V9968_VRAM_SIZE];
+static uint8_t vram[V9990_VRAM_SIZE];
 
 static void reg(snoop_t *s, unsigned r, uint8_t v) {
     snoop_io(s, 1, false, v);
@@ -164,6 +164,54 @@ static void test_snoop(void) {
     CHECK(s.int_ignored >= 19, "line interrupts must be ignored (%u)", s.int_ignored);
     /* phase follows the edges: we are at line 212 + 262... modulo */
     CHECK(s.locked, "not locked");
+}
+
+/* V9990: the MSX VDP's frame interrupts (not acknowledged at the V9990) and
+ * the V9990's own (acknowledged by a P#6 write) share /INT with different
+ * phases; the snooper must follow the V9990's. */
+static void gfx_line(void *ctx, snoop_t *s, unsigned line) {
+    (void)ctx;
+    if (line == snoop_height(s)) frames_seen++;
+}
+
+static void gfx_reg(snoop_t *s, unsigned r, uint8_t v) {
+    snoop_io(s, 4, false, (uint8_t)r);          /* P#4 select */
+    snoop_io(s, 3, false, v);                   /* P#3 data */
+}
+
+static void test_snoop_v9990(void) {
+    static snoop_t s;
+    snoop_init(&s, vram, gfx_line, NULL);
+    snoop_set_chip(&s, SNOOP_CHIP_V9990, vram, NULL);
+    gfx_reg(&s, 6, 0x80);           /* bitmap B1 */
+    gfx_reg(&s, 7, 0x00);           /* NTSC, 212 lines */
+    gfx_reg(&s, 8, 0x80);           /* display on */
+    gfx_reg(&s, 9, 0x01);           /* IEV */
+    frames_seen = 0;
+    const uint32_t frame = SNOOP_LINES_NTSC * SNOOP_CLK_PER_LINE;
+    uint32_t t0 = 50000, vb = 0;
+    for (int f = 0; f < 30; f++) {
+        uint32_t msx = t0 + (uint32_t)f * frame;                        /* MSX VDP */
+        vb = t0 + 90 * SNOOP_CLK_PER_LINE + (uint32_t)f * (frame + 2);  /* V9990, drifting */
+        snoop_advance(&s, msx);
+        snoop_int_edge(&s, msx);
+        snoop_advance(&s, msx + 300);
+        snoop_io(&s, 0, true, 0);                                       /* unrelated read */
+        snoop_advance(&s, vb);
+        snoop_int_edge(&s, vb);
+        snoop_advance(&s, vb + 500);                                    /* handler */
+        snoop_io(&s, 6, false, 0x01);                                   /* acknowledge VI */
+    }
+    snoop_advance(&s, vb + 1000);
+    /* the last V9990 edge was the start of line 212 */
+    uint32_t since = s.line_clk - vb;
+    printf("  V9990: frames %u acks %u resyncs %u ignored %u, line %u at edge + %u\n",
+           frames_seen, s.acks, s.resyncs, s.int_ignored, s.line, since);
+    CHECK(s.acks == 30, "acks %u", s.acks);
+    CHECK(s.locked, "not locked");
+    CHECK(since % SNOOP_CLK_PER_LINE == 0 && s.line == 212 + since / SNOOP_CLK_PER_LINE,
+          "phase: line %u at edge + %u", s.line, since);
+    CHECK(frames_seen >= 29 && frames_seen <= 31, "frames %u", frames_seen);
 }
 
 /* ---- AVI with sound: 120 NTSC frames + 440Hz (L) / 880Hz (R) at the
@@ -220,6 +268,7 @@ int main(int argc, char **argv) {
     test_videnc();
     printf("snoop\n");
     test_snoop();
+    test_snoop_v9990();
     printf("avi with audio\n");
     test_avi_audio(argc > 1 ? argv[1] : "test_audio.avi");
     printf(failures ? "%d FAILURES\n" : "all tests passed\n", failures);

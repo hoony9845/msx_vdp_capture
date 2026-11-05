@@ -100,7 +100,7 @@ typedef struct {
 } line_t;
 
 static inline uint8_t rd(const line_t *l, uint32_t a) {
-    return l->v->vram[v9968_phys(l->il, a)];
+    return l->v->vram[v9968_phys(l->v->vram_mask, l->il, a)];
 }
 
 static inline uint32_t name_base(const v9968_t *v)  { return (uint32_t)v->regs[2] << 10; }
@@ -429,9 +429,9 @@ static void render_sprites(const line_t *l, bool *any) {
             if (ctl & 0x20) sy = ~sy & 0x7F;
             sy &= (16u << bs) - 1u;
             uint32_t pa = ((((pat >> 4) << 8) | (pat & 15)) + ((page << 12) | (sy << 4))) & 0x7FFF;
-            uint32_t addr = (spg + (pa << 3)) & V9968_VRAM_MASK;
+            uint32_t addr = (spg + (pa << 3)) & v->vram_mask;
             uint8_t pb[8];
-            for (unsigned i = 0; i < 8; i++) pb[i] = v->vram[(addr + i) & V9968_VRAM_MASK];
+            for (unsigned i = 0; i < 8; i++) pb[i] = v->vram[(addr + i) & v->vram_mask];
             for (unsigned i = 0; i < mgx; i++) {
                 unsigned sx = (x0 + i) & 0x3FF;
                 if (sx >= 256) continue;

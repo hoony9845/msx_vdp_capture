@@ -10,6 +10,10 @@
  * a key frame, so the writer asks for one and keeps appending to the old
  * file until it arrives.
  *
+ * PSRAM: audio FIFO | external chip's VRAM (V9968 256KB, V9990 512KB) |
+ * screenshot buffer | frame slots. Everything after the FIFO is laid out
+ * again when the followed chip changes (storage_layout).
+ *
  * Audio: every slot carries the audio sample count at the start of its
  * frame. Before a frame goes into the file, the audio up to that point is
  * written from the PSRAM FIFO (audio.c), so the two streams start and end
@@ -36,6 +40,8 @@
 
 static capture_t *cap;
 static uint16_t *shot_buf;
+static uint8_t *psram_base;
+static size_t psram_size, psram_fixed;     /* bytes used by the audio FIFO */
 
 /* ---- slot queues ------------------------------------------------------ */
 
@@ -126,7 +132,7 @@ static rec_state_t rec_state;
 static bfile_t avi_file, idx_file;
 static avi_t avi;
 static char avi_name[32], idx_name[32];
-static unsigned rec_w;
+static unsigned rec_w, rec_h, rec_vdiv;
 static bool rotate_pending;
 static uint32_t lost_mark, lost_mark_ms;
 static bool dropping;
@@ -165,7 +171,8 @@ static void try_mount(void) {
     config_load(CAPTURE_DIR "/CAPTURE.INI");
     snoop.vdp_type = (snoop_vdp_t)config.vdp_type;
     snoop.palette_mode = (snoop_palette_t)config.palette;
-    bus_set_ports(config.vdp_port, config.ctrl_port);
+    if ((int)snoop.chip == config.chip)               /* else main.c switches chips */
+        bus_set_ports(config_chip_port(&config), config.ctrl_port);
     next_shot = highest("SHOT*.PNG", 4) + 1;
     next_vid = highest("VID*.AVI", 3) + 1;
     mounted = true;
@@ -179,28 +186,49 @@ static void unmount(void) {
     mounted = false;
 }
 
-uint32_t *storage_init(capture_t *c, uint8_t *psram, size_t psram_size, uint32_t *audio_entries) {
-    cap = c;
-    shot_buf = (uint16_t *)psram;
-    size_t used = CAPTURE_SHOT_W * CAPTURE_SHOT_H * 2u;
-    /* audio FIFO: 5.6s on an 8MB PSRAM, 1.4s on 2MB */
-    uint32_t entries = psram_size >= 8u * 1024u * 1024u ? 262144u : 65536u;
-    uint32_t *fifo = (uint32_t *)(psram + used);
-    used += entries * 4u;
-    *audio_entries = entries;
-    size_t slot_size = (sizeof(capture_slot_t) + VIDENC_FRAME_MAX(VIDENC_MAX_W, VIDENC_MAX_H) + 31u) & ~31u;
+uint8_t *storage_layout(snoop_chip_t chip) {
+    size_t used = psram_fixed;
+    uint8_t *vram = NULL;
+    if (chip != SNOOP_CHIP_MSX) {
+        vram = psram_base + used;
+        used += chip == SNOOP_CHIP_V9990 ? V9990_VRAM_SIZE : V9968_VRAM_SIZE;
+    }
+    shot_buf = (uint16_t *)(psram_base + used);
+    used += 2u * (chip == SNOOP_CHIP_V9990 ? CAPTURE_SHOT_DOTS_V9990 : CAPTURE_SHOT_W * CAPTURE_SHOT_H);
+    uint32_t slot_cap = VIDENC_FRAME_MAX(VIDENC_MAX_W, chip == SNOOP_CHIP_V9990 ? VIDENC_MAX_H : CAPTURE_VIDEO_H);
+    size_t slot_size = (sizeof(capture_slot_t) + slot_cap + 31u) & ~31u;
     nslots = 0;
     while (nslots < MAX_SLOTS && used + slot_size <= psram_size) {
-        slots[nslots++] = (capture_slot_t *)(psram + used);
+        slots[nslots++] = (capture_slot_t *)(psram_base + used);
         used += slot_size;
     }
+    free_head = free_tail = ready_head = ready_tail = 0;
     for (unsigned i = 0; i < nslots; i++) slot_free(slots[i]);
-    c->shot_buf = shot_buf;
+    cap->shot_buf = shot_buf;
+    cap->slot_cap = slot_cap;
+    printf("PSRAM (%s): %sscreenshot buffer, %u frame slots of %u KB\n", snoop_chip_name(chip),
+           vram ? "VRAM, " : "", nslots, (unsigned)(slot_size / 1024));
+    return vram;
+}
+
+bool storage_idle(void) {
+    return rec_state == R_IDLE && (cap->rec == REC_OFF || cap->rec == REC_STOPPED) && !cap->slot &&
+           cap->shot == SHOT_IDLE;
+}
+
+uint32_t *storage_init(capture_t *c, uint8_t *psram, size_t size, uint32_t *audio_entries) {
+    cap = c;
+    psram_base = psram;
+    psram_size = size;
+    /* audio FIFO: 5.6s on an 8MB PSRAM, 1.4s on 2MB */
+    uint32_t entries = size >= 8u * 1024u * 1024u ? 262144u : 65536u;
+    uint32_t *fifo = (uint32_t *)psram;
+    psram_fixed = entries * 4u;
+    *audio_entries = entries;
     c->slot_get = slot_get;
     c->slot_put = slot_put;
-    c->slot_cap = VIDENC_FRAME_MAX(VIDENC_MAX_W, VIDENC_MAX_H);
-    printf("PSRAM: screenshot buffer, audio FIFO %u KB, %u frame slots of %u KB\n",
-           (unsigned)(entries / 256u), nslots, (unsigned)(slot_size / 1024));
+    printf("PSRAM: audio FIFO %u KB\n", (unsigned)(entries / 256u));
+    storage_layout(SNOOP_CHIP_MSX);
     sd_set_activity_cb(ui_sd_activity);
     sd_pins_init();
     return fifo;
@@ -208,13 +236,14 @@ uint32_t *storage_init(capture_t *c, uint8_t *psram, size_t psram_size, uint32_t
 
 /* ---- screenshots -------------------------------------------------------- */
 
-typedef struct { unsigned w, h, ysh; bool narrow; } shot_fmt_t;
+typedef struct { unsigned w, h, ysh, xsh; } shot_fmt_t;
 
 static void shot_row(void *ctx, unsigned y, uint8_t *rgb) {
     const shot_fmt_t *f = ctx;
-    const uint16_t *row = shot_buf + (y >> f->ysh) * CAPTURE_SHOT_W;
+    unsigned step;
+    const uint16_t *row = capture_shot_row(cap, y >> f->ysh, &step);
     for (unsigned x = 0; x < f->w; x++) {
-        uint32_t c = videnc_c15_to_rgb(row[f->narrow ? 2 * x : x]);
+        uint32_t c = videnc_c15_to_rgb(row[(x >> f->xsh) * step]);
         rgb[3 * x] = (uint8_t)(c >> 16);
         rgb[3 * x + 1] = (uint8_t)(c >> 8);
         rgb[3 * x + 2] = (uint8_t)c;
@@ -229,17 +258,12 @@ void storage_screenshot(void) {
 static void save_screenshot(void) {
     shot_fmt_t f;
     unsigned w = capture_shot_width(cap), h = cap->shot_h;
-    if (config.shot_double) {
-        f.w = 512;
-        f.narrow = false;
-        f.ysh = h <= 240 ? 1 : 0;           /* interlaced pictures already have 424 lines */
-        f.h = h << f.ysh;
-    } else {
-        f.w = w;
-        f.narrow = w == 256;
-        f.ysh = 0;
-        f.h = h;
-    }
+    /* double: 256-dot pictures twice as wide, up to 240 lines twice as high
+     * (interlaced pictures already have 424 lines): about 4:3 */
+    f.xsh = config.shot_double && w <= 256 ? 1 : 0;
+    f.ysh = config.shot_double && h <= 240 ? 1 : 0;
+    f.w = w << f.xsh;
+    f.h = h << f.ysh;
     char name[40];
     snprintf(name, sizeof(name), CAPTURE_DIR "/SHOT%04u.PNG", next_shot);
     bfile_t b = { .buf = write_buf, .cap = WRITE_BUF };
@@ -277,12 +301,12 @@ static bool open_avi(void) {
     next_vid++;
     bool pal = snoop_pal_timing(&snoop);
     /* 21477270 / 1368 / lines per frame = 59.92 (NTSC) / 50.16 (PAL) fps */
-    uint32_t scale = 1368u * (pal ? SNOOP_LINES_PAL : SNOOP_LINES_NTSC) * config.fps_div;
+    uint32_t scale = snoop_frame_master_clocks(&snoop) * config.fps_div;
     avi_io_t io = { &avi_file, bf_write, bf_read, bf_seek };
     avi_io_t ix = { &idx_file, bf_write, bf_read, bf_seek };
-    avi_begin(&avi, io, ix, rec_w, CAPTURE_VIDEO_H, 21477270u, scale,
+    avi_begin(&avi, io, ix, rec_w, rec_h, 21477270u, scale,
               rec_audio ? AUDIO_RATE : 0, rec_channels);
-    printf("recording %s (%ux%u, %s, audio %s)\n", avi_name, rec_w, CAPTURE_VIDEO_H,
+    printf("recording %s (%s, %ux%u, %s, audio %s)\n", avi_name, snoop_chip_name(snoop.chip), rec_w, rec_h,
            pal ? "50Hz" : "60Hz", !rec_audio ? "off" : rec_channels == 1 ? "mono" : "stereo");
     return avi.error == 0;
 }
@@ -332,7 +356,7 @@ static bool close_avi(void) {
 
 static void start_recording(void) {
     if (!mounted || rec_state != R_IDLE) return;
-    rec_w = config.width ? config.width : (capture_mode_hires(snoop.vdp.regs) ? 512 : 256);
+    capture_video_size(&snoop, config.width, &rec_w, &rec_h, &rec_vdiv);
     rec_audio = config.audio != AUDIO_OFF && audio_active();
     rec_channels = config.audio == AUDIO_MONO ? 1 : 2;
     audio_started = false;
@@ -343,7 +367,7 @@ static void start_recording(void) {
     }
     rotate_pending = false;
     lost_mark = 0;
-    capture_rec_start(cap, rec_w, config.fps_div, config.key_interval);
+    capture_rec_start(cap, rec_w, rec_h, rec_vdiv, config.fps_div, config.key_interval);
     rec_state = R_RUNNING;
 }
 

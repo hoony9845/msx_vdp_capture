@@ -17,19 +17,24 @@ static void set_palette(v9968_t *v, unsigned i, unsigned r, unsigned g, unsigned
     v->palette[i] = (uint16_t)((r << 10) | (g << 5) | b);
 }
 
-void v9968_init(v9968_t *v, uint8_t *vram) {
+void v9968_init(v9968_t *v, uint8_t *vram, uint32_t vram_size) {
     memset(v, 0, sizeof(*v));
     v->vram = vram;
+    v->vram_mask = vram_size - 1u;
     v->gamma = true;
-    memset(vram, 0, V9968_VRAM_SIZE);
+    memset(vram, 0, vram_size);
     v9968_reset(v);
 }
 
 void v9968_reset(v9968_t *v) {
     uint8_t *vram = v->vram;
+    uint32_t mask = v->vram_mask;
+    geo3d_t *geo = v->geo;
     bool gamma = v->gamma, rtl_lmcm = v->cmd.rtl_lmcm;
     memset(v, 0, sizeof(*v));
     v->vram = vram;
+    v->vram_mask = mask;
+    v->geo = geo;
     v->gamma = gamma;
     v->cmd.rtl_lmcm = rtl_lmcm;
     v->regs[8] = 0x08;          /* VR = 1 (64K-bit DRAM type) */
@@ -43,7 +48,7 @@ void v9968_reset(v9968_t *v) {
         const uint8_t *c = default_palette[i & 15];
         set_palette(v, i, expand3(c[0]), expand3(c[1]), expand3(c[2]));
     }
-    geo3d_reset(&v->geo);
+    if (v->geo) geo3d_reset(v->geo);
 }
 
 /* ------------------------------------------------------------------ */
@@ -117,7 +122,7 @@ static void advance_vram_addr(v9968_t *v) {
 
 static uint8_t vram_peek(const v9968_t *v) {
     if (cpu_vram_masked(v)) return 0xFF;
-    return v->vram[v9968_phys(v9968_interleave(v), v->vram_addr)];
+    return v->vram[v9968_phys(v->vram_mask, v9968_interleave(v), v->vram_addr)];
 }
 
 /* ------------------------------------------------------------------ */
@@ -285,7 +290,7 @@ V9968_HOT void v9968_write_port(v9968_t *v, uint8_t port, uint8_t data) {
         v->second = false;
         advance_vram_addr(v);
         if (!cpu_vram_masked(v))
-            v->vram[v9968_phys(v9968_interleave(v), v->vram_addr)] = data;
+            v->vram[v9968_phys(v->vram_mask, v9968_interleave(v), v->vram_addr)] = data;
         break;
     case V9968_PORT_CTRL:
         if (!v->second) {
@@ -316,10 +321,10 @@ V9968_HOT void v9968_write_port(v9968_t *v, uint8_t port, uint8_t data) {
         v->lock_ext = (data & 0x80) != 0;
         break;
     case V9968_PORT_GEO_INDEX:
-        geo3d_write(&v->geo, 0, data);
+        if (v->geo) geo3d_write(v->geo, 0, data);
         break;
     case V9968_PORT_GEO_DATA:
-        geo3d_write(&v->geo, 1, data);
+        if (v->geo) geo3d_write(v->geo, 1, data);
         break;
     default:
         break;
@@ -332,8 +337,8 @@ V9968_HOT uint8_t v9968_peek_port(const v9968_t *v, uint8_t port) {
     case V9968_PORT_CTRL:      return status_peek(v);
     case V9968_PORT_INT:
         return (uint8_t)((v->lock_ext ? 0x80 : 0) | (v->int_flags & 7));
-    case V9968_PORT_GEO_INDEX: return geo3d_status(&v->geo);
-    case V9968_PORT_GEO_DATA:  return geo3d_peek_data(&v->geo);
+    case V9968_PORT_GEO_INDEX: return v->geo ? geo3d_status(v->geo) : 0xFF;
+    case V9968_PORT_GEO_DATA:  return v->geo ? geo3d_peek_data(v->geo) : 0xFF;
     default:                   return 0xFF;
     }
 }
@@ -350,7 +355,7 @@ V9968_HOT uint8_t v9968_read_port(v9968_t *v, uint8_t port) {
         status_read(v);
         break;
     case V9968_PORT_GEO_DATA:
-        geo3d_read_data(&v->geo);
+        if (v->geo) geo3d_read_data(v->geo);
         break;
     case V9968_PORT_GEO_INDEX:
         break;

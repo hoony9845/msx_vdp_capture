@@ -28,6 +28,10 @@ add_executable(msx_vdp_capture
     ${CORE_DIR}/v9968.c
     ${CORE_DIR}/v9968_cmd.c
     ${CORE_DIR}/v9968_render.c
+    ${CORE_DIR}/geo3d.c
+    ${CORE_DIR}/v9990.c
+    ${CORE_DIR}/v9990_cmd.c
+    ${CORE_DIR}/v9990_render.c
     ${CORE_DIR}/snoop.c
     ${CORE_DIR}/capture.c
     ${CORE_DIR}/videnc.c
@@ -42,7 +46,6 @@ pico_generate_pio_header(msx_vdp_capture ${CMAKE_CURRENT_LIST_DIR}/src/audio.pio
 
 target_include_directories(msx_vdp_capture PRIVATE src ${CORE_DIR} ${FATFS_DIR})
 target_compile_definitions(msx_vdp_capture PRIVATE
-    V9968_VRAM_SIZE=0x20000u            # V9958: 128KB
     PICO_STDIO_USB_CONNECT_WAIT_TIMEOUT_MS=0
 )
 target_compile_options(msx_vdp_capture PRIVATE -Wall -Wextra -Wno-unused-parameter -O2)
@@ -68,7 +71,9 @@ pico_enable_stdio_usb(msx_vdp_capture 1)
 pico_enable_stdio_uart(msx_vdp_capture 0)
 
 # Run everything from SRAM: core1 (bus) and the render interrupt never wait
-# for the flash, which shares the QMI with the PSRAM.
+# for the flash, which shares the QMI with the PSRAM. Only main-loop code
+# (files, settings, printf) stays in flash: see memmap_capture.ld.
 pico_set_binary_type(msx_vdp_capture copy_to_ram)
+pico_set_linker_script(msx_vdp_capture ${CMAKE_CURRENT_LIST_DIR}/memmap_capture.ld)
 
 pico_add_extra_outputs(msx_vdp_capture)

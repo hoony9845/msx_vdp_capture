@@ -11,22 +11,53 @@
 void capture_init(capture_t *c, uint8_t *vram, uint16_t *shot_buf,
                   videnc_t *enc, uint8_t *enc_prev) {
     memset(c, 0, sizeof(*c));
-    v9968_init(&c->shadow, vram);       /* clears VRAM: call before snooping */
+    v9968_init(&c->shadow, vram, V9968_VRAM_SIZE_V58);   /* clears VRAM: call before snooping */
     c->shadow.gamma = false;
     c->shot_buf = shot_buf;
     c->enc = enc;
     c->enc_prev = enc_prev;
 }
 
-bool capture_mode_hires(const uint8_t regs[28]) {
-    unsigned m = ((regs[0] >> 1) & 7u) << 2 | ((regs[1] >> 3) & 1u) << 1 | ((regs[1] >> 4) & 1u);
-    return m == 0x10 || m == 0x14 || m == 0x09;          /* G5, G6, T2 */
+void capture_set_chip(capture_t *c, const snoop_t *live, uint8_t *vram, uint8_t *enc_prev) {
+    c->chip = live->chip;
+    c->live = &live->vdp;
+    c->enc_prev = enc_prev;
+    /* the shadows only borrow the live VRAM: copy the chip's init state */
+    if (c->chip == SNOOP_CHIP_V9990) {
+        c->gshadow = live->gfx;
+        c->gshadow.vram = vram;
+    } else {
+        c->shadow = live->vdp;
+        c->shadow.vram = vram;
+        c->shadow.geo = NULL;
+        c->shadow.gamma = false;
+    }
+    c->in_frame = false;
+    c->shot = SHOT_IDLE;
 }
 
-void capture_rec_start(capture_t *c, unsigned w, unsigned fps_div, unsigned key_interval) {
+void capture_video_size(const snoop_t *s, unsigned width, unsigned *w, unsigned *h, unsigned *vdiv) {
+    if (s->chip != SNOOP_CHIP_V9990) {
+        *w = width == 256 || width == 512 ? width : snoop_display_width(s);
+        *h = CAPTURE_VIDEO_H;
+        *vdiv = 1;
+        return;
+    }
+    unsigned dw = snoop_display_width(s), dh = snoop_height(s);
+    if (width == 256 || width == 512) dw = width;
+    while (dw > VIDENC_MAX_W) dw /= 2;                   /* 768 -> 384, 1024 -> 512, 640 -> 320 */
+    *vdiv = dh > VIDENC_MAX_H ? 2 : 1;                   /* 400 / 480 lines */
+    *w = dw;
+    *h = dh / *vdiv;
+    if (*h > VIDENC_MAX_H) *h = VIDENC_MAX_H;
+}
+
+void capture_rec_start(capture_t *c, unsigned w, unsigned h, unsigned vdiv,
+                       unsigned fps_div, unsigned key_interval) {
     if (c->rec != REC_OFF && c->rec != REC_STOPPED) return;
     c->vw = w > VIDENC_MAX_W ? VIDENC_MAX_W : w;
-    c->vh = CAPTURE_VIDEO_H;
+    c->vh = h > VIDENC_MAX_H ? VIDENC_MAX_H : h;
+    c->vdiv = vdiv ? vdiv : 1;
     c->fps_div = fps_div ? fps_div : 1;
     c->key_interval = key_interval;
     c->rec = REC_START;
@@ -89,6 +120,7 @@ static CAPTURE_HOT void frame_start(capture_t *c, const snoop_line_t *l) {
 }
 
 static CAPTURE_HOT unsigned video_offset(const capture_t *c, unsigned height) {
+    height /= c->vdiv;
     return height < c->vh ? (c->vh - height) / 2 : 0;
 }
 
@@ -98,7 +130,7 @@ static CAPTURE_HOT void frame_end(capture_t *c, const snoop_line_t *l) {
     if (!c->slot) return;
 
     unsigned off = video_offset(c, l->height);
-    for (unsigned y = off + l->height; y < c->vh; y++) videnc_fill_row(c->enc, y, c->border);
+    for (unsigned y = off + l->height / c->vdiv; y < c->vh; y++) videnc_fill_row(c->enc, y, c->border);
     videnc_frame_t f;
     videnc_end_frame(c->enc, &f);
 
@@ -113,6 +145,62 @@ static CAPTURE_HOT void frame_end(capture_t *c, const snoop_line_t *l) {
     if (f.pal_count) memcpy(&s->pal[f.pal_first], &f.pal[f.pal_first], f.pal_count * 2u);
     c->frames++;
     c->slot_put(c->ctx, s);
+}
+
+/* RGB565 (5-bit sources: green's low bit is a copy) -> 15-bit */
+static CAPTURE_HOT void rgb565_to_c15(uint16_t *p, unsigned n) {
+    for (unsigned i = 0; i < n; i++) {
+        uint16_t v = p[i];
+        p[i] = (uint16_t)(((v >> 1) & 0x7FE0u) | (v & 0x1Fu));
+    }
+}
+
+/* One V9990 line: the renderer scales to the width asked for */
+static CAPTURE_HOT void gfx_line(capture_t *c, const snoop_line_t *l, bool shot) {
+    v9990_t *g = &c->gshadow;
+    snoop_apply_line_gfx(g, l);
+    unsigned y = l->line;
+    uint16_t bd = v9990_backdrop_rgb565(g);
+    rgb565_to_c15(&bd, 1);
+    c->border = bd;
+
+    /* interlaced pictures (IL + EO): both fields' lines into the
+     * screenshot, the video takes the even field's */
+    unsigned dh = v9990_display_height(g);
+    bool il = dh > l->height;
+    unsigned dl = il ? 2u * y : y;
+    unsigned vw = 0;
+    bool video = c->slot && y % c->vdiv == 0;
+    if (shot) {
+        if (y == 0) {
+            unsigned w = v9990_display_width(g);
+            while (w * dh > CAPTURE_SHOT_DOTS_V9990 && w > 256) w /= 2;
+            c->shot_w = w;
+        }
+        for (unsigned k = 0; k <= (il ? 1u : 0u); k++) {
+            unsigned sy = dl + k;
+            if ((sy + 1u) * c->shot_w > CAPTURE_SHOT_DOTS_V9990) break;
+            uint16_t *dst = c->shot_buf + sy * c->shot_w;
+            v9990_render_line(g, sy, dst, c->shot_w);
+            rgb565_to_c15(dst, c->shot_w);
+            if (sy + 1 > c->shot_h) c->shot_h = sy + 1;
+            if (k == 0 && video && c->vw == c->shot_w) {
+                memcpy(c->row[0], dst, c->vw * 2u);
+                vw = c->vw;
+            }
+        }
+    }
+    if (video) {
+        unsigned vy = video_offset(c, l->height) + y / c->vdiv;
+        if (y == 0)
+            for (unsigned k = 0; k < video_offset(c, l->height); k++) videnc_fill_row(c->enc, k, c->border);
+        if (vy >= c->vh) return;
+        if (!vw) {
+            v9990_render_line(g, dl, c->row[0], c->vw);
+            rgb565_to_c15(c->row[0], c->vw);
+        }
+        videnc_row(c->enc, vy, c->row[0], c->vw);
+    }
 }
 
 CAPTURE_HOT void capture_line(capture_t *c, const snoop_line_t *l) {
@@ -132,7 +220,13 @@ CAPTURE_HOT void capture_line(capture_t *c, const snoop_line_t *l) {
     bool shot = c->shot == SHOT_CAPTURING;
     if (!shot && !c->slot) return;
 
+    if (c->chip == SNOOP_CHIP_V9990) {
+        gfx_line(c, l, shot);
+        return;
+    }
     snoop_apply_line(&c->shadow, l);
+    if (c->chip == SNOOP_CHIP_V9968 && v9968_epal(&c->shadow))
+        memcpy(&c->shadow.palette[16], &c->live->palette[16], 240 * 2);
     v9968_t *v = &c->shadow;
     bool il = v9968_display_height(v) > l->height;     /* interlaced picture */
     unsigned dl = il ? 2u * l->line : l->line;

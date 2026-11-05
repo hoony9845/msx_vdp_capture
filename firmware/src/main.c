@@ -1,18 +1,25 @@
 /*
  * MSX VDP capture cartridge (RP2350B, Waveshare Core2350B B1/B2).
  *
- * The MSX's own VDP is rebuilt from the I/O cycles on the cartridge slot,
- * every display line is rendered with the registers it had on screen, and
- * the pictures go to the SD card as PNG screenshots or AVI (RLE8) videos.
+ * The MSX's own VDP (or an external V9968 / V9990 cartridge, chip= in
+ * CAPTURE.INI) is rebuilt from the I/O cycles on the cartridge slot, every
+ * display line is rendered with the registers it had on screen, and the
+ * pictures go to the SD card as PNG screenshots or AVI (RLE8) videos.
  *
  *   core1          : bus snooping, VDP state, scan timing (bus.c)
  *   core0 IRQ      : line snapshots -> render -> screenshot / video encoder,
  *                    audio samples DMA ring -> PSRAM FIFO (audio.c)
  *   core0 main loop: buttons, LEDs, SD card files, USB serial (storage.c)
- *   SRAM           : VRAM 128KB, previous video frame, encoder tables
- *   PSRAM          : screenshot buffer, audio FIFO, encoded frames waiting
- *                    for the card
+ *   SRAM           : pool (below), encoder tables
+ *   PSRAM          : audio FIFO, external chip's VRAM, screenshot buffer,
+ *                    encoded frames waiting for the card
+ *
+ * SRAM pool, by the chip followed:
+ *   MSX VDP : VRAM 128KB | previous video frame (512 x 212)
+ *   V9968   : geo3d (50KB) | previous video frame       (VRAM in PSRAM)
+ *   V9990   : previous video frame (512 x 240)          (VRAM in PSRAM)
  */
+#include <assert.h>
 #include <stdio.h>
 #include <string.h>
 #include "pico/multicore.h"
@@ -34,8 +41,12 @@
 
 #define SYS_CLOCK_KHZ 240000u
 
-static uint8_t vram[V9968_VRAM_SIZE] __attribute__((aligned(4)));
-static uint8_t enc_prev[VIDENC_MAX_W * VIDENC_MAX_H] __attribute__((aligned(4)));
+#define POOL_PREV_MSX  V9968_VRAM_SIZE_V58
+#define POOL_GEO_SIZE  ((sizeof(geo3d_t) + 63u) & ~63u)
+#define POOL_SIZE      (V9968_VRAM_SIZE_V58 + VIDENC_MAX_W * CAPTURE_VIDEO_H)
+static_assert(POOL_GEO_SIZE + VIDENC_MAX_W * CAPTURE_VIDEO_H <= POOL_SIZE, "pool: V9968");
+static_assert(VIDENC_MAX_W * VIDENC_MAX_H <= POOL_SIZE, "pool: V9990");
+static uint8_t pool[POOL_SIZE] __attribute__((aligned(64)));
 static videnc_t enc;
 static capture_t cap;
 
@@ -72,6 +83,34 @@ static uint32_t __not_in_flash_func(audio_now)(void *ctx) {
     return audio_count();
 }
 
+/* Follows the chip of the settings (after the card is mounted). The MSX
+ * VDP is followed from power-on; an external chip's state starts when
+ * this runs (the BIOS does not touch it, software that uses it loads
+ * later). */
+static void select_chip(snoop_chip_t chip, uint8_t port) {
+    uint8_t *vram = storage_layout(chip), *prev;
+    geo3d_t *geo = NULL;
+    switch (chip) {
+    case SNOOP_CHIP_V9990:
+        prev = pool;
+        break;
+    case SNOOP_CHIP_V9968:
+        geo = (geo3d_t *)pool;
+        prev = pool + POOL_GEO_SIZE;
+        break;
+    default:
+        vram = pool;
+        prev = pool + POOL_PREV_MSX;
+        break;
+    }
+    irq_set_enabled(SIO_IRQ_FIFO, false);
+    bus_set_chip(chip, port, vram, geo);
+    capture_set_chip(&cap, &snoop, vram, prev);
+    line_queue.tail = line_queue.head;              /* lines of the old chip */
+    irq_set_enabled(SIO_IRQ_FIFO, true);
+    printf("following the %s at %02Xh\n", snoop_chip_name(chip), port);
+}
+
 static void halt(const char *why) {
     printf("halted: %s\n", why);
     ui_set_status(STAT_ERROR);
@@ -95,17 +134,18 @@ static void usb_commands(void) {
         storage_toggle_recording();
     } else if (!strcmp(line, "stat")) {
         storage_print_status();
-        printf("VDP: %lu events, frame %lu, resyncs %lu, /INT ignored %lu, %s, ring peak %lu, "
-               "lines dropped %lu, missed %lu, %s\n",
+        printf("%s: %lu events, frame %lu, resyncs %lu, /INT ignored %lu, acks %lu, %s, ring peak %lu, "
+               "lines dropped %lu, missed %lu, %s\n", snoop_chip_name(snoop.chip),
                (unsigned long)snoop.events, (unsigned long)snoop.frame, (unsigned long)snoop.resyncs,
-               (unsigned long)snoop.int_ignored,
+               (unsigned long)snoop.int_ignored, (unsigned long)snoop.acks,
                bus_clock_from_slot() ? "CLOCK pin" : "timer (no CLOCK)", (unsigned long)bus_ring_peak(),
                (unsigned long)line_queue.dropped, (unsigned long)cap.lines_missed,
                snoop_pal_timing(&snoop) ? "50Hz" : "60Hz");
         printf("audio: %s, %lu samples received\n", audio_active() ? "ADC running" : "no ADC signal",
                (unsigned long)audio_count());
+        const uint8_t *r = snoop.chip == SNOOP_CHIP_V9990 ? snoop.gfx.regs : snoop.vdp.regs;
         printf("R#0-R#27:");
-        for (int i = 0; i < 28; i++) printf(" %02X", snoop.vdp.regs[i]);
+        for (int i = 0; i < 28; i++) printf(" %02X", r[i]);
         printf("\n");
     } else if (line[0]) {
         printf("commands: shot, rec, stat\n");
@@ -118,9 +158,9 @@ int main(void) {
 
     /* the bus first: the MSX BIOS starts talking to the VDP right away */
     config_defaults(&config);
-    capture_init(&cap, vram, NULL, &enc, enc_prev);
+    capture_init(&cap, pool, NULL, &enc, pool + POOL_PREV_MSX);
     bus_config_t bc = { config.vdp_port, config.ctrl_port, SNOOP_VDP_AUTO, SNOOP_PAL_AUTO };
-    bus_init(&bc, vram);
+    bus_init(&bc, pool);
     multicore_launch_core1(bus_core1_main);
 
     irq_set_exclusive_handler(SIO_IRQ_FIFO, line_irq);
@@ -148,6 +188,8 @@ int main(void) {
         default: break;
         }
         storage_poll();
+        if (storage_mounted() && config.chip != (int)snoop.chip && storage_idle())
+            select_chip((snoop_chip_t)config.chip, config_chip_port(&config));
         usb_commands();
 
         if (!sd_present()) ui_set_status(STAT_NO_CARD);

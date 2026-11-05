@@ -22,7 +22,7 @@
 #include <stdint.h>
 
 #define VIDENC_MAX_W     512
-#define VIDENC_MAX_H     212
+#define VIDENC_MAX_H     240          /* V9990 B2/B4 (MSX VDP: 212) */
 /* worst case of one row: 1 changed dot + a 4-dot gap repeated = 1.2 bytes/dot,
  * plus a row skip in front of it */
 #define VIDENC_ROW_MAX(w)    ((w) * 5u / 4u + 20u)

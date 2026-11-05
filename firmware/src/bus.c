@@ -2,6 +2,8 @@
  * MSX bus side of the capture cartridge (runs on core1).
  *
  *   PIO io_snoop -> DMA -> 32KB ring (8192 I/O cycles) -> core1 -> snoop_io()
+ *     (the cycles on the followed chip's ports: MSX VDP 98h-9Bh, V9968
+ *     88h-8Fh or V9990 60h-6Fh)
  *   CLOCK pin -> PWM counter (Z80 clocks) -> snoop_advance() -> line callback
  *   /INT falling edge -> snoop_int_edge() (frame phase)
  *   line callback -> line_queue + SIO FIFO -> core0 (capture.c)
@@ -34,12 +36,13 @@ static_assert((LINE_QUEUE_SIZE & (LINE_QUEUE_SIZE - 1)) == 0, "queue size");
 #define Z80_HZ      3579545u
 #define CLK_CHECK_US 250000u                    /* re-check the CLOCK pin */
 
-static uint32_t ring[RING_WORDS] __attribute__((aligned(1u << RING_BITS)));
+/* at 0x20078000 (memmap_capture.ld) */
+static uint32_t ring[RING_WORDS] __attribute__((aligned(1u << RING_BITS), section(".dma_ring.bus")));
 line_queue_t line_queue;
 snoop_t snoop;
 
 static bus_config_t cfg;
-static volatile uint8_t vdp_base;
+static volatile uint8_t vdp_base, vdp_mask = 0xFC;
 static volatile int ctrl_port;
 static PIO bus_pio = pio0;
 static uint sm;
@@ -48,6 +51,15 @@ static uint clk_slice;
 static volatile uint8_t ctrl_command;
 static volatile uint32_t ring_peak;
 static volatile bool in_reset;
+
+/* chip switch request from core0 (bus_set_chip) */
+static struct {
+    snoop_chip_t chip;
+    uint8_t port;
+    uint8_t *vram;
+    geo3d_t *geo;
+} chip_req;
+static volatile bool chip_req_pending;
 
 /* ---- Z80 clock timebase ---------------------------------------------- */
 
@@ -173,8 +185,26 @@ void bus_init(const bus_config_t *c, uint8_t *vram) {
 }
 
 void bus_set_ports(uint8_t vdp_port, int ctrl) {
-    vdp_base = vdp_port & 0xFC;
+    vdp_base = vdp_port & vdp_mask;
     ctrl_port = ctrl;
+}
+
+void bus_set_chip(snoop_chip_t chip, uint8_t port, uint8_t *vram, geo3d_t *geo) {
+    chip_req.chip = chip;
+    chip_req.port = port;
+    chip_req.vram = vram;
+    chip_req.geo = geo;
+    __dmb();
+    chip_req_pending = true;
+    while (chip_req_pending) tight_loop_contents();
+}
+
+static void __not_in_flash_func(take_chip_request)(void) {
+    snoop_set_chip(&snoop, chip_req.chip, chip_req.vram, chip_req.geo);
+    vdp_mask = snoop_port_mask(chip_req.chip);
+    vdp_base = chip_req.port & vdp_mask;
+    __dmb();
+    chip_req_pending = false;
 }
 
 uint8_t bus_take_ctrl_command(void) {
@@ -198,6 +228,7 @@ void __not_in_flash_func(bus_core1_main)(void) {
     bool int_prev = false;
 
     for (;;) {
+        if (chip_req_pending) take_chip_request();
         clk_track();
         uint32_t now = clk_now();
         snoop_advance(&snoop, now);
@@ -219,12 +250,13 @@ void __not_in_flash_func(bus_core1_main)(void) {
             bool rd = !(ev & (1u << 16)), wr = !(ev & (1u << 17));
             uint8_t port = (uint8_t)ev, data = (uint8_t)(ev >> 8);
             if (rd != wr) {                     /* else: INTA cycle or glitch */
-                if ((port & 0xFC) == vdp_base) {
-                    if (snoop_io_must_wait(&snoop, port & 3u, rd, data)) {
+                if ((port & vdp_mask) == vdp_base) {
+                    unsigned off = port & (uint8_t)~vdp_mask;
+                    if (snoop_io_must_wait(&snoop, off, rd, data)) {
                         snoop_cmd_catch_up(&snoop, CATCH_UP_BUDGET);
                         break;                  /* same event again next pass */
                     }
-                    snoop_io(&snoop, port & 3u, rd, data);
+                    snoop_io(&snoop, off, rd, data);
                 } else if (wr && (int)port == ctrl_port) {
                     ctrl_command = data;
                 }

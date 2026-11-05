@@ -13,7 +13,12 @@ config_t config;
 static const char default_ini[] =
     "; MSX VDP capture cartridge settings (read at power-on)\r\n"
     "\r\n"
-    "; I/O port of the VDP (hex). 98 on every MSX.\r\n"
+    "; VDP to capture: msx (the MSX's own VDP), v9968 (V9968 cartridge, with\r\n"
+    "; geo3d) or v9990 (GFX9000 / PowerGraph). One at a time.\r\n"
+    "chip=msx\r\n"
+    "; I/O port of the external chip (hex): auto = 88 (V9968) / 60 (V9990)\r\n"
+    "chip_port=auto\r\n"
+    "; I/O port of the MSX VDP (hex). 98 on every MSX.\r\n"
     "port=98\r\n"
     "; auto (V9938/V9958, also right for most MSX1 software) or tms9918\r\n"
     "vdp=auto\r\n"
@@ -21,7 +26,7 @@ static const char default_ini[] =
     ";       palette registers; msx2: always the palette; tms: always TMS9918\r\n"
     "palette=auto\r\n"
     "; video width: auto (512 if a 512-dot mode is on screen when recording\r\n"
-    "; starts, else 256), 256 or 512\r\n"
+    "; starts, else 256; V9990: its width, halved above 512), 256 or 512\r\n"
     "width=auto\r\n"
     "; full = every frame (60/50 fps), half = every second frame\r\n"
     "fps=full\r\n"
@@ -37,6 +42,8 @@ static const char default_ini[] =
     "audio=stereo\r\n";
 
 void config_defaults(config_t *c) {
+    c->chip = SNOOP_CHIP_MSX;
+    c->chip_port = -1;
     c->vdp_port = 0x98;
     c->vdp_type = SNOOP_VDP_AUTO;
     c->palette = SNOOP_PAL_AUTO;
@@ -56,7 +63,11 @@ static char *trim(char *s) {
 }
 
 static void set(config_t *c, const char *k, const char *v) {
-    if (!strcmp(k, "port")) {
+    if (!strcmp(k, "chip")) {
+        c->chip = !strcmp(v, "v9990") ? SNOOP_CHIP_V9990 : !strcmp(v, "v9968") ? SNOOP_CHIP_V9968 : SNOOP_CHIP_MSX;
+    } else if (!strcmp(k, "chip_port")) {
+        c->chip_port = !strcmp(v, "auto") || !*v ? -1 : (int)(strtoul(v, NULL, 16) & 0xFF);
+    } else if (!strcmp(k, "port")) {
         c->vdp_port = (uint8_t)strtoul(v, NULL, 16);
     } else if (!strcmp(k, "vdp")) {
         c->vdp_type = !strcmp(v, "tms9918") ? SNOOP_VDP_TMS9918 : SNOOP_VDP_AUTO;
@@ -77,6 +88,11 @@ static void set(config_t *c, const char *k, const char *v) {
     } else if (!strcmp(k, "ctrl_port")) {
         c->ctrl_port = !strcmp(v, "none") || !*v ? -1 : (int)strtoul(v, NULL, 16);
     }
+}
+
+uint8_t config_chip_port(const config_t *c) {
+    if (c->chip == SNOOP_CHIP_MSX) return c->vdp_port;
+    return c->chip_port >= 0 ? (uint8_t)c->chip_port : snoop_default_port((snoop_chip_t)c->chip);
 }
 
 void config_load(const char *path) {
@@ -102,7 +118,7 @@ void config_load(const char *path) {
         if (!eq) continue;
         *eq = 0;
         char *k = trim(line), *v = trim(eq + 1);
-        for (char *p = v; *p; p++) if (*p >= 'A' && *p <= 'Z' && strcmp(k, "port") && strcmp(k, "ctrl_port")) *p += 32;
+        for (char *p = v; *p; p++) if (*p >= 'A' && *p <= 'Z') *p += 32;     /* hex digits too */
         set(&config, k, v);
     }
 }

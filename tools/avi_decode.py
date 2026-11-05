@@ -7,9 +7,11 @@ ffmpeg, or check it against reference pictures.
 --wav: also writes the sound track (16-bit PCM) as a WAV file.
 
 --check: for every <png_dir>/fNNNNNN.png the frame recorded at the same
-moment is compared exactly (the replay tool starts recording with the frame
-after the first reference shot, so shot number N maps to AVI frame
-N - first - 1).
+moment is compared exactly. The replay tool writes <png_dir>/avi_map.txt
+(shot name, AVI frame); without it, recording is taken to start with the
+frame after the first reference shot, so shot number N maps to AVI frame
+N - first - 1. Interlaced shots (twice the AVI's lines) are compared on
+their even lines.
 Without --check every Nth frame (default 60) is written as frame_NNNNN.png.
 """
 import glob
@@ -142,12 +144,25 @@ def main():
     nums = [int(os.path.basename(r)[1:7]) for r in refs]
     # recording starts with the frame after the first shot
     want = {num - nums[0] - 1: r for num, r in zip(nums, refs) if num > nums[0]}
+    amap = os.path.join(check, "avi_map.txt")
+    if os.path.exists(amap):
+        byname = {os.path.basename(r)[:-4]: r for r in refs}
+        want = {}
+        for ln in open(amap):
+            name, n = ln.split()
+            if name in byname:
+                want[int(n)] = byname[name]
     bad = done = 0
     for n, w, h, pix, pal in decode(path):
         if n not in want:
             continue
         ref = Image.open(want[n]).convert("RGB")
         rw, rh = ref.size
+        if rh > h:                      # interlaced: the AVI has the even field
+            even = Image.new("RGB", (rw, rh // 2))
+            for y in range(rh // 2):
+                even.paste(ref.crop((0, 2 * y, rw, 2 * y + 1)), (0, y))
+            ref, rh = even, rh // 2
         img = to_image(w, h, pix, pal)
         # the AVI canvas is 212 lines; 192-line pictures are centred
         oy = (h - rh) // 2

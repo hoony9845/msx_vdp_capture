@@ -15,7 +15,8 @@ static_assert(PIN_ADC_BCK == i2s_in_PIN_BCK && PIN_ADC_LRCK == i2s_in_PIN_LRCK, 
 #define RING_BITS  13                           /* 8KB = 1024 stereo samples, 21.8ms */
 #define RING_WORDS ((1u << RING_BITS) / 4u)
 
-static uint32_t ring[RING_WORDS] __attribute__((aligned(1u << RING_BITS)));
+/* at 0x20076000 (memmap_capture.ld) */
+static uint32_t ring[RING_WORDS] __attribute__((aligned(1u << RING_BITS), section(".dma_ring.audio")));
 static int dma_ch = -1;
 static uint32_t tail;
 static volatile uint32_t count;

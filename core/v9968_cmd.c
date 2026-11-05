@@ -91,7 +91,7 @@ static uint32_t addr_s(const ctx_t *x, uint32_t sx, uint32_t sy) {
     else if (x->g5) a = ((sy >> 8) & 0x7FFu) << 7 | ((sx >> 10) & 0x7Fu);
     else if (x->g6) a = ((sy >> 8) & 0x3FFu) << 8 | ((sx >> 9) & 0xFFu);
     else            a = ((sy >> 8) & 0x3FFu) << 8 | ((sx >> 8) & 0xFFu);
-    return v9968_phys(x->interleave, a);
+    return v9968_phys(x->v->vram_mask, x->interleave, a);
 }
 
 static uint32_t addr_d(const ctx_t *x, uint32_t dx, uint32_t dy) {
@@ -100,7 +100,7 @@ static uint32_t addr_d(const ctx_t *x, uint32_t dx, uint32_t dy) {
     else if (x->g5) a = (dy & 0x7FFu) << 7 | ((dx >> 2) & 0x7Fu);
     else if (x->g6) a = (dy & 0x3FFu) << 8 | ((dx >> 1) & 0xFFu);
     else            a = (dy & 0x3FFu) << 8 | (dx & 0xFFu);
-    return v9968_phys(x->interleave, a);
+    return v9968_phys(x->v->vram_mask, x->interleave, a);
 }
 
 static inline uint8_t vram_read(ctx_t *x, uint32_t a) {
@@ -627,7 +627,7 @@ static bool step_one(ctx_t *x) {
     }
 
     case ST_LFMM:
-        c->font_byte = vram_read(x, c->font_addr & V9968_VRAM_MASK);
+        c->font_byte = vram_read(x, c->font_addr & x->v->vram_mask);
         c->state = ST_LFMM_BIT;
         break;
 
@@ -662,8 +662,8 @@ V9968_HOT unsigned v9968_cmd_step(v9968_t *v, unsigned budget) {
 
 /* geo3d's issuer: R#36-R#46 (LINE) or R#32-R#50 (LRMM) whenever CE = 0. */
 V9968_HOT unsigned v9968_service(v9968_t *v, unsigned budget) {
-    geo3d_t *g = &v->geo;
-    if (g->running && v->cmd.state == ST_IDLE) {
+    geo3d_t *g = v->geo;
+    if (g && g->running && v->cmd.state == ST_IDLE) {
         uint8_t b[GEO3D_CMD_MAX];
         unsigned n = geo3d_next_command(g, b);
         if (n == 0) g->running = false;

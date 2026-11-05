@@ -7,8 +7,10 @@
  *   4 V9968 interrupt control         5 geo3d index/status   7 geo3d data
  *
  * Shared with the msx_v9990 project (core/v9968*). The capture cartridge
- * keeps it in the V9958 compatible mode: port 4 (LockExtReg) is never
- * written, so R#20/R#21 stay locked and V58 = 1. geo3d is a stub here.
+ * uses it twice: for the MSX's own VDP in the V9958 compatible mode (port 4
+ * is never written, so R#20/R#21 stay locked and V58 = 1; 128KB VRAM, no
+ * geo3d) and for an external V9968 cartridge (256KB, geo3d). The VRAM size
+ * and the geo3d unit are therefore set at run time (v9968_init, v->geo).
  * It renders on a shadow copy of the registers (see snoop.h), so the
  * threading notes of msx_v9990 do not apply.
  *
@@ -31,12 +33,10 @@
 #endif
 #endif
 
-/* 256KB on the V9968; the capture cartridge only follows the V9958
- * compatible mode (A17 = 0) and builds with -DV9968_VRAM_SIZE=0x20000u. */
-#ifndef V9968_VRAM_SIZE
+/* 256KB on the V9968; 128KB is enough in the V9958 compatible mode, where
+ * A17 is always 0 (v9968_init takes the size). */
 #define V9968_VRAM_SIZE   0x40000u
-#endif
-#define V9968_VRAM_MASK   (V9968_VRAM_SIZE - 1u)
+#define V9968_VRAM_SIZE_V58 0x20000u
 
 #define V9968_SET_BITS(field, mask) \
     ((void)__atomic_fetch_or(&(field), (uint8_t)(mask), __ATOMIC_RELAXED))
@@ -116,6 +116,7 @@ typedef struct {
 
 typedef struct v9968 {
     uint8_t  *vram;          /* 256KB, physical layout (G6/G7 interleave) */
+    uint32_t vram_mask;      /* VRAM size - 1 (128KB or 256KB) */
 
     uint8_t  regs[64];       /* R#0-R#27 as stored (A17 masks applied) */
     uint8_t  latch;          /* first byte of a port 1 pair / palette */
@@ -137,7 +138,7 @@ typedef struct v9968 {
     volatile uint8_t video_status;  /* S#2 VR/HR/EO, written by the video side */
 
     v9968_cmd_state_t cmd;
-    geo3d_t  geo;
+    geo3d_t  *geo;           /* NULL: no geo3d (ports read FFh) */
 
     /* video timing state (core0) */
     volatile uint16_t cur_line;    /* display line being rendered */
@@ -149,7 +150,8 @@ typedef struct v9968 {
 } v9968_t;
 
 /* ---- lifecycle ---- */
-void v9968_init(v9968_t *v, uint8_t *vram);
+/* vram: `vram_size` bytes (V9968_VRAM_SIZE or V9968_VRAM_SIZE_V58), cleared */
+void v9968_init(v9968_t *v, uint8_t *vram, uint32_t vram_size);
 void v9968_reset(v9968_t *v);
 
 /* ---- bus interface (port = offset 0..7 in the cartridge block) ---- */
@@ -171,9 +173,9 @@ static inline bool v9968_sp3(const v9968_t *v)  { return v->regs[20] & 0x08; }
 static inline bool v9968_epal(const v9968_t *v) { return v->regs[20] & 0x10; }
 /* G6/G7 without sprite mode 3 store VRAM interleaved (two banks). */
 bool v9968_interleave(const v9968_t *v);
-static inline uint32_t v9968_phys(bool interleave, uint32_t a) {
-    if (!interleave) return a & V9968_VRAM_MASK;
-    return ((a & 0x20000u) | ((a & 1u) << 16) | ((a >> 1) & 0xFFFFu)) & V9968_VRAM_MASK;
+static inline uint32_t v9968_phys(uint32_t mask, bool interleave, uint32_t a) {
+    if (!interleave) return a & mask;
+    return ((a & 0x20000u) | ((a & 1u) << 16) | ((a >> 1) & 0xFFFFu)) & mask;
 }
 unsigned v9968_display_height(const v9968_t *v);   /* 192, 212, 384 or 424 */
 unsigned v9968_lines_per_field(const v9968_t *v);  /* 192 or 212 */

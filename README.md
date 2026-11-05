@@ -7,9 +7,13 @@ MSX 슬롯에는 영상 신호가 없다. 그래서 이 카트리지는 CPU가 V
 RP2350 안에 MSX의 VDP(V9958 호환, V9938/TMS9918 포함)를 똑같이 다시 만들고, 각 줄을 그 줄이 화면에 나갈 때의 레지스터로 그린다.
 버스에는 아무것도 내보내지 않는다. 자세한 원리는 [docs/hardware.md](docs/hardware.md).
 
+**외장 VDP**도 같은 방법으로 캡쳐한다: **V9968 + geo3d**(HRA!의 V9968 카트리지, 88h–8Fh)와 **V9990**(GFX9000/PowerGraph, 60h–6Fh).
+설정 파일의 `chip=`으로 한 칩을 고른다. 자세한 내용은 [docs/external_vdp.md](docs/external_vdp.md).
+
 - 보드: **Waveshare Core2350B B1/B2** (RP2350B, PSRAM 필요). 참조 설계: msx_v9990 `fab_core2350b`
 - 카트리지 PCB (KiCad 8, JLCPCB 주문용 거버 포함): [hardware/](hardware/README.md)
-- VDP 코어: msx_v9990의 V9968 코어(V9958 상위 호환, openMSX·RTL과 비교 검증됨)를 V9958 호환 모드로 재사용
+- VDP 코어: msx_v9990의 V9968 코어(V9958 상위 호환, openMSX·RTL과 비교 검증됨)를 본체 VDP에는 V9958 호환 모드로,
+  외장 V9968에는 그대로(geo3d 포함) 재사용. V9990 코어도 msx_v9990에서 가져옴
 
 ## 사용법
 
@@ -23,13 +27,15 @@ RP2350 안에 MSX의 VDP(V9958 호환, V9938/TMS9918 포함)를 똑같이 다시
 
 | 키 | 기본값 | 설명 |
 |---|---|---|
-| `port` | `98` | VDP 포트 (16진수) |
+| `chip` | `msx` | 캡쳐할 VDP: `msx` (본체) / `v9968` (V9968 카트리지) / `v9990` (GFX9000 등). [docs/external_vdp.md](docs/external_vdp.md) |
+| `chip_port` | `auto` | 외장 칩의 포트 (16진수). `auto` = 88 (V9968) / 60 (V9990) |
+| `port` | `98` | 본체 VDP 포트 (16진수) |
 | `vdp` | `auto` | `auto` (V9938/V9958, 대부분의 MSX1 소프트웨어도 맞음) / `tms9918` (레지스터 번호 3비트) |
 | `palette` | `auto` | `auto`: 소프트웨어가 팔레트를 쓰기 전까지 TMS9918 색 (MSX1), 이후 팔레트 / `msx2` / `tms` |
-| `width` | `auto` | 동영상 폭: `auto` (녹화 시작 때 512도트 모드면 512, 아니면 256), `256`, `512` |
+| `width` | `auto` | 동영상 폭: `auto` (녹화 시작 때 512도트 모드면 512, 아니면 256. V9990은 그 화면 폭, 512를 넘으면 절반), `256`, `512` |
 | `fps` | `full` | `full` = 매 프레임 (59.92/50.16fps), `half` = 한 프레임 걸러 |
 | `keyframe` | `120` | 키 프레임 간격 (플레이어에서 탐색 단위) |
-| `shot` | `native` | `native` (256/512 × 192/212) / `double` (512 × 384/424, 4:3에 가까움) |
+| `shot` | `native` | `native` (256/512 × 192/212, V9990은 화면 그대로) / `double` (256도트 이하 가로 2배, 240줄 이하 세로 2배: 4:3에 가까움) |
 | `ctrl_port` | `none` | MSX 프로그램에서 제어: `OUT (port),1` = 스크린샷, `OUT (port),2` = 녹화 시작/정지 |
 | `audio` | `stereo` | AUDIO IN의 소리: `stereo` / `mono` (왼쪽=팁 채널만, 모노 케이블용) / `off` |
 
@@ -55,9 +61,10 @@ USB(모듈 FFC + Waveshare USB 어댑터)를 연결하면 시리얼 콘솔에서
 
 ```
 core/        이식 가능한 C (Pico SDK 의존성 없음, PC 테스트와 펌웨어가 공유)
-  v9968*.c     VDP 코어 (msx_v9990에서 가져와 V9958 호환 모드로 사용, 15비트 색 렌더러 추가)
-  geo3d.h      geo3d 자리표시 (이 카트리지에는 없음)
-  snoop.c      I/O 엿듣기 → VDP 상태, 주사 타이밍(CLOCK, /INT 동기), 줄별 레지스터 스냅샷
+  v9968*.c     V9968 코어 (msx_v9990에서 가져옴, 15비트 색 렌더러 추가, VRAM 크기·geo3d를 실행 중에 지정)
+  geo3d.c      geo3d v2.0 (msx_v9990에서 가져옴)
+  v9990*.c     V9990 코어 (msx_v9990에서 가져옴, 그대로)
+  snoop.c      I/O 엿듣기 → VDP 상태 (본체 VDP / V9968 / V9990), 주사 타이밍(CLOCK, /INT 동기), 줄별 레지스터 스냅샷
   capture.c    스냅샷 → 렌더 → 스크린샷 버퍼 / 동영상 인코더
   videnc.c     RLE8 프레임 인코더 + 적응형 팔레트
   avi.c png.c  파일 형식
@@ -90,7 +97,9 @@ AUDIO IN ─► PCM1808 ─► PIO(I2S) ─► DMA ─► 8KB 링 ─► core0 �
 - core1이 줄 경계마다 레지스터를 찍어 두므로, 줄 인터럽트로 레지스터를 바꾸는 화면 분할이 정확히 그 줄에서 바뀐다.
 - 커맨드 엔진은 실제보다 2배 빠르게 돌린다. 소프트웨어가 다음 커맨드 레지스터를 쓰는데 아직 끝나지 않았으면,
   이벤트 처리를 잠시 멈추고(링버퍼에 쌓아 둠) 남은 일을 먼저 끝낸다.
-- 전체 프로그램이 SRAM에서 돈다(`copy_to_ram`). 플래시가 PSRAM과 QMI를 나눠 쓰기 때문이다.
+- core1과 렌더 인터럽트는 SRAM에서 돈다(`copy_to_ram`). 플래시가 PSRAM과 QMI를 나눠 쓰기 때문이다.
+  메인 루프만 쓰는 코드(FatFs, 파일 쓰기, 설정, PNG/AVI, printf)는 플래시에 둔다(`firmware/memmap_capture.ld`).
+  DMA 링버퍼 두 개는 정렬 때문에 생기는 빈 공간을 없애려고 RAM 끝에 고정했다.
 - clk_sys 240MHz (1.20V).
 
 ## 빌드
@@ -116,6 +125,8 @@ cmake -S firmware -B build-fw -G Ninja && ninja -C build-fw
 cmake -S host -B build-host -G Ninja && ninja -C build-host
 ./build-host/test_capture                   # 인코더 왕복, 팔레트/큐브 전환, 프레임 동기 단위 테스트
 tools/test/run_selftest.sh                  # openMSX 종단 간 테스트 (아래)
+tools/test/run_v9990_test.sh                # 외장 V9990: Chase H.Q. (+ Another World)
+tools/test/run_v9968_test.sh                # 외장 V9968 + geo3d: openMSX V9968 포크
 ```
 
 `run_selftest.sh`는 Z80 테스트 프로그램(SCREEN 5, 커맨드 엔진, 스프라이트, 팔레트 순환, 줄 인터럽트로 스크롤 분할)을
@@ -123,7 +134,7 @@ openMSX(C-BIOS MSX2+)에서 실행하면서 VDP 포트 접근을 **실제 CPU �
 그 기록을 펌웨어와 같은 코드(snoop → capture → videnc/avi/png)로 재생해 openMSX 화면과 도트 단위로 비교한다.
 openMSX 16 설치는 msx_v9990의 `tools/compare/openmsx_env.sh` 머리말 참고.
 
-## 검증 결과 (2026-10-25)
+## 검증 결과 (2026-10-25, 외장 VDP 2026-11-05)
 
 | 항목 | 결과 |
 |---|---|
@@ -133,7 +144,9 @@ openMSX 16 설치는 msx_v9990의 `tools/compare/openmsx_env.sh` 머리말 참�
 | 인코더 단위 테스트 | 16색/256색 정확, 변경 없는 프레임 2바이트, 오버플로 → 큐브 → 복귀 |
 | 소리가 든 AVI (`test_capture`) | ffmpeg 7.0: 영상 59.92fps + PCM 46870Hz 스테레오로 인식, 두 스트림 길이 일치(2.003초), 440/880Hz 그대로 |
 | I2S 수신 비트 정렬 (PIO 프로그램과 같은 순서의 모델) | PCM1808 규격 파형 49프레임 24→16비트 변환 일치 |
-| 펌웨어 | 경고 없이 빌드, SRAM 사용 476KB / 512KB (코드 포함) |
+| 외장 V9990: Chase H.Q. / Another World (실제 게임) | 스크린샷 78/78, 113/113 일치, AVI 89/89 ([docs/external_vdp.md](docs/external_vdp.md#검증-2026-11-05-실기-미검증)) |
+| 외장 V9968 + geo3d (장면 12개) | openMSX 포크와 8/12, 나머지 4개는 msx_v9990 코어(RTL과 일치)와 일치 |
+| 펌웨어 | 경고 없이 빌드, SRAM 여유(힙) 53KB |
 | PCB | ERC 0, DRC 0 (회로도 일치 검사 포함), 미연결 0, 자동 배선 100% |
 | **실기** | **미검증** — 아래 "다음 단계" |
 

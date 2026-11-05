@@ -2,12 +2,19 @@
  * Replays a recorded VDP port trace through the capture pipeline of the
  * firmware (snoop.c -> capture.c -> videnc.c / avi.c / png.c) on the PC.
  *
- *   replay <trace.txt> <out_dir> [--avi file.avi] [--fps-div n] [--width 256|512]
+ *   replay <trace.txt> <out_dir> [--avi file.avi] [--fps-div n] [--width w]
+ *          [--chip msx|v9968|v9990] [--port hex]
+ *
+ * --chip: the VDP to follow (default: the MSX's own VDP at 98h), --port its
+ * base port (default 98h / 88h / 60h). Accesses to other ports are ignored.
+ * --window B A: also write the B frames before each shot (<name>__o-1 ..)
+ * and the A frames after it (<name>__o1 ..): openMSX's screenshot of a
+ * cartridge VDP running on its own timing may show a neighbouring frame.
  *
  * Trace lines (Z80 clock counts, 3.58MHz; see tools/test/record.tcl):
- *   w <port> <value> <clk>   OUT to port 98h-9Bh
- *   r <port> <clk>           IN from port 98h-9Bh
- *   i <clk>                  /INT asserted (VDP frame or line interrupt)
+ *   w <port> <value> <clk>   OUT to a VDP port
+ *   r <port> <clk>           IN from a VDP port
+ *   i <clk>                  /INT asserted (any interrupt source)
  *   s <name> <clk>           reference screenshot taken here: we write
  *                            <out_dir>/<name>.png from the last whole frame
  *
@@ -23,10 +30,18 @@
 #include "png.h"
 #include "snoop.h"
 
-static uint8_t vram[V9968_VRAM_SIZE];
-static uint16_t shot_buf[CAPTURE_SHOT_W * CAPTURE_SHOT_H];
-static uint16_t last_frame[CAPTURE_SHOT_W * CAPTURE_SHOT_H];
+static uint8_t vram[V9990_VRAM_SIZE];
+static geo3d_t geo;
+static uint16_t shot_buf[CAPTURE_SHOT_DOTS_V9990 > CAPTURE_SHOT_W * CAPTURE_SHOT_H ?
+                         CAPTURE_SHOT_DOTS_V9990 : CAPTURE_SHOT_W * CAPTURE_SHOT_H];
+static uint16_t last_frame[sizeof(shot_buf) / 2];   /* packed: last_w x last_h */
 static unsigned last_w, last_h;
+/* --window: previous whole frames, and shots waiting for later frames */
+#define WIN_MAX 8
+static unsigned win_before, win_after;
+static struct { uint16_t *pix; unsigned w, h; } hist[WIN_MAX];   /* hist[0] = newest */
+static struct { char name[128]; unsigned left; } after_q[64];
+static unsigned after_n;
 static uint8_t enc_prev[VIDENC_MAX_W * VIDENC_MAX_H];
 static videnc_t enc;
 static snoop_t snoop;
@@ -68,6 +83,8 @@ static void slot_put(void *ctx, capture_slot_t *s) {
     slot_busy = false;
 }
 
+static FILE *avi_map;               /* <out_dir>/avi_map.txt: shot -> AVI frame */
+static uint32_t last_avi_frame;     /* AVI frame of the last whole picture */
 static char pending_shot[128];
 static const char *out_dir;
 static bool shot_next;          /* --shot-next: the frame after the trace position */
@@ -79,9 +96,30 @@ static void on_line(void *ctx, snoop_t *s, unsigned line) {
     snoop_capture_line(s, line, &l);
     capture_line(&cap, &l);
     if (cap.shot == SHOT_READY) {
-        memcpy(last_frame, shot_buf, sizeof(last_frame));
+        last_avi_frame = avi.frames ? avi.frames - 1 : 0;
         last_w = capture_shot_width(&cap);
         last_h = cap.shot_h;
+        if (win_before) {
+            uint16_t *old = hist[WIN_MAX - 1].pix;
+            memmove(&hist[1], &hist[0], sizeof(hist[0]) * (WIN_MAX - 1));
+            hist[0].pix = old ? old : malloc(sizeof(last_frame));
+            memcpy(hist[0].pix, last_frame, sizeof(last_frame));
+            hist[0].w = last_w;
+            hist[0].h = last_h;
+        }
+        for (unsigned y = 0; y < last_h; y++) {
+            unsigned step;
+            const uint16_t *row = capture_shot_row(&cap, y, &step);
+            for (unsigned x = 0; x < last_w; x++) last_frame[y * last_w + x] = row[x * step];
+        }
+        /* shots waiting for frames after their position */
+        for (unsigned i = 0; i < after_n; i++) {
+            unsigned k = win_after - --after_q[i].left;
+            char n2[160];
+            snprintf(n2, sizeof(n2), "%s__o%u", after_q[i].name, k);
+            write_shot(out_dir, n2);
+            if (!after_q[i].left) after_q[i--] = after_q[--after_n];
+        }
         cap.shot = SHOT_IDLE;
         capture_shot_request(&cap);     /* capture every frame */
         if (pending_shot[0]) {
@@ -97,39 +135,73 @@ typedef struct { const uint16_t *buf; unsigned w; } png_src_t;
 
 static void png_row(void *ctx, unsigned y, uint8_t *rgb) {
     const png_src_t *p = ctx;
-    const uint16_t *row = p->buf + y * CAPTURE_SHOT_W;
-    unsigned step = p->w == 256 ? 2 : 1;
+    const uint16_t *row = p->buf + y * p->w;
     for (unsigned x = 0; x < p->w; x++) {
-        uint32_t c = videnc_c15_to_rgb(row[x * step]);
+        uint32_t c = videnc_c15_to_rgb(row[x]);
         rgb[3 * x] = (uint8_t)(c >> 16);
         rgb[3 * x + 1] = (uint8_t)(c >> 8);
         rgb[3 * x + 2] = (uint8_t)c;
     }
 }
 
+static void write_png(const char *dir, const char *name, const uint16_t *pix, unsigned w, unsigned h);
+
 static void write_shot(const char *dir, const char *name) {
     if (!last_h) return;
+    write_png(dir, name, last_frame, last_w, last_h);
+}
+
+static void write_window(const char *dir, const char *name) {
+    for (unsigned k = 0; k < win_before && k < WIN_MAX; k++) {
+        if (!hist[k].pix) break;
+        char n2[160];
+        snprintf(n2, sizeof(n2), "%s__o-%u", name, k + 1);
+        write_png(dir, n2, hist[k].pix, hist[k].w, hist[k].h);
+    }
+    if (win_after && after_n < 64) {
+        snprintf(after_q[after_n].name, sizeof(after_q[0].name), "%s", name);
+        after_q[after_n++].left = win_after;
+    }
+}
+
+static void write_png(const char *dir, const char *name, const uint16_t *pix, unsigned w, unsigned h) {
+    if (avi_map && avi.frames) fprintf(avi_map, "%s %u\n", name, last_avi_frame);
     char path[1024];
     snprintf(path, sizeof(path), "%s/%s.png", dir, name);
     FILE *f = fopen(path, "wb");
     if (!f) { perror(path); return; }
-    png_src_t src = { last_frame, last_w };
-    png_write(f_write, f, last_w, last_h, png_row, &src);
+    png_src_t src = { pix, w };
+    png_write(f_write, f, w, h, png_row, &src);
     fclose(f);
 }
 
 int main(int argc, char **argv) {
     if (argc < 3) {
-        fprintf(stderr, "usage: %s <trace.txt> <out_dir> [--avi f.avi] [--fps-div n] [--width w]\n", argv[0]);
+        fprintf(stderr, "usage: %s <trace.txt> <out_dir> [--avi f.avi] [--fps-div n] [--width w]"
+                        " [--chip msx|v9968|v9990] [--port hex]\n", argv[0]);
         return 1;
     }
     const char *avi_path = NULL;
     unsigned fps_div = 1, width = 0;
+    snoop_chip_t chip = SNOOP_CHIP_MSX;
+    int base = -1;
     for (int i = 3; i + 1 < argc; i++) {
         if (!strcmp(argv[i], "--avi")) avi_path = argv[++i];
         else if (!strcmp(argv[i], "--fps-div")) fps_div = (unsigned)atoi(argv[++i]);
         else if (!strcmp(argv[i], "--width")) width = (unsigned)atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--port")) base = (int)strtoul(argv[++i], NULL, 16);
+        else if (!strcmp(argv[i], "--window") && i + 2 < argc) {
+            win_before = (unsigned)atoi(argv[++i]);
+            win_after = (unsigned)atoi(argv[++i]);
+            if (win_before > WIN_MAX) win_before = WIN_MAX;
+        }
+        else if (!strcmp(argv[i], "--chip")) {
+            const char *c = argv[++i];
+            chip = !strcmp(c, "v9990") ? SNOOP_CHIP_V9990 : !strcmp(c, "v9968") ? SNOOP_CHIP_V9968 : SNOOP_CHIP_MSX;
+        }
     }
+    uint8_t mask = snoop_port_mask(chip);
+    if (base < 0) base = snoop_default_port(chip);
     for (int i = 3; i < argc; i++) if (!strcmp(argv[i], "--shot-next")) shot_next = true;
     out_dir = argv[2];
     FILE *in = fopen(argv[1], "r");
@@ -141,6 +213,10 @@ int main(int argc, char **argv) {
     cap.slot_cap = VIDENC_FRAME_MAX(VIDENC_MAX_W, VIDENC_MAX_H);
     slot = malloc(sizeof(capture_slot_t) + cap.slot_cap);
     snoop_init(&snoop, vram, on_line, NULL);
+    if (chip != SNOOP_CHIP_MSX) {
+        snoop_set_chip(&snoop, chip, vram, &geo);
+        capture_set_chip(&cap, &snoop, vram, enc_prev);
+    }
 
     char line[256];
     uint32_t clk = 0;
@@ -152,19 +228,23 @@ int main(int argc, char **argv) {
         if (sscanf(line, "w %x %x %llu", &port, &val, &t) == 3 && line[0] == 'w') {
             clk = (uint32_t)t;
             snoop_advance(&snoop, clk);
-            while (snoop_io_must_wait(&snoop, port & 3, false, (uint8_t)val)) {
+            if ((port & mask) != (unsigned)base) continue;
+            port &= (uint8_t)~mask;
+            while (snoop_io_must_wait(&snoop, port, false, (uint8_t)val)) {
                 snoop_cmd_catch_up(&snoop, 1u << 20);
                 waits++;
             }
-            snoop_io(&snoop, port & 3, false, (uint8_t)val);
+            snoop_io(&snoop, port, false, (uint8_t)val);
         } else if (line[0] == 'r' && sscanf(line, "r %x %llu", &port, &t) == 2) {
             clk = (uint32_t)t;
             snoop_advance(&snoop, clk);
-            while (snoop_io_must_wait(&snoop, port & 3, true, 0)) {
+            if ((port & mask) != (unsigned)base) continue;
+            port &= (uint8_t)~mask;
+            while (snoop_io_must_wait(&snoop, port, true, 0)) {
                 snoop_cmd_catch_up(&snoop, 1u << 20);
                 waits++;
             }
-            snoop_io(&snoop, port & 3, true, 0);
+            snoop_io(&snoop, port, true, 0);
         } else if (line[0] == 'i' && sscanf(line, "i %llu", &t) == 1) {
             clk = (uint32_t)t;
             snoop_int_edge(&snoop, clk);
@@ -173,18 +253,22 @@ int main(int argc, char **argv) {
             snoop_advance(&snoop, clk);
             if (shot_next) snprintf(pending_shot, sizeof(pending_shot), "%s", name);
             else write_shot(argv[2], name);
+            if (win_before || win_after) write_window(argv[2], name);
             if (avi_path && !recording) {
                 /* start recording at the first reference shot */
                 avi_f = fopen(avi_path, "w+b");
                 idx_f = tmpfile();
                 if (!avi_f || !idx_f) { perror(avi_path); return 1; }
-                unsigned w = width ? width : (capture_mode_hires(snoop.vdp.regs) ? 512 : 256);
-                bool pal = snoop_pal_timing(&snoop);
+                unsigned w, h, vdiv;
+                capture_video_size(&snoop, width, &w, &h, &vdiv);
                 avi_io_t io = { avi_f, f_write, f_read, f_seek }, ix = { idx_f, f_write, f_read, f_seek };
                 /* 21477270 / 1368 / 262 (313 for PAL) frames per second */
-                avi_begin(&avi, io, ix, w, CAPTURE_VIDEO_H, 21477270u,
-                          (pal ? 1368u * 313u : 1368u * 262u) * fps_div, 0, 0);
-                capture_rec_start(&cap, w, fps_div, 120);
+                avi_begin(&avi, io, ix, w, h, 21477270u,
+                          snoop_frame_master_clocks(&snoop) * fps_div, 0, 0);
+                capture_rec_start(&cap, w, h, vdiv, fps_div, 120);
+                char mp[1024];
+                snprintf(mp, sizeof(mp), "%s/avi_map.txt", argv[2]);
+                avi_map = fopen(mp, "w");
                 recording = true;
             }
         }
@@ -193,10 +277,12 @@ int main(int argc, char **argv) {
         capture_rec_stop(&cap);
         snoop_advance(&snoop, clk + 3 * SNOOP_LINES_PAL * SNOOP_CLK_PER_LINE);
         avi_end(&avi);
+        if (avi_map) fclose(avi_map);
         fclose(avi_f);
         printf("avi: %u frames (%u lost)\n", frames_written, cap.lost_total);
     }
-    printf("events %u, frames %u, resyncs %u, int ignored %u, cmd waits %u, lines missed %u\n",
-           snoop.events, snoop.frame, snoop.resyncs, snoop.int_ignored, waits, cap.lines_missed);
+    printf("%s: events %u, frames %u, resyncs %u, int ignored %u, acks %u, cmd waits %u, lines missed %u\n",
+           snoop_chip_name(chip), snoop.events, snoop.frame, snoop.resyncs, snoop.int_ignored, snoop.acks,
+           waits, cap.lines_missed);
     return 0;
 }

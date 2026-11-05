@@ -4,6 +4,11 @@
  *   - the screenshot buffer (one whole frame, 15-bit colours), and
  *   - the video encoder (one RLE8 frame per "slot", handed to the writer).
  *
+ * Pictures of the MSX VDP and the V9968 are 256 or 512 dots wide (lines
+ * of both widths can be mixed, the screenshot is 512 wide then), those of
+ * the V9990 256 to 1024 dots: one width per screenshot (the mode at its
+ * first line) and per video (chosen when recording starts).
+ *
  * Runs on the render side (firmware: core0 interrupt). The file side
  * (firmware: core0 main loop, host: replay tool) talks to it through the
  * request flags and the slot callbacks only.
@@ -16,9 +21,11 @@
 #include "snoop.h"
 #include "videnc.h"
 
-#define CAPTURE_SHOT_W   512u
+#define CAPTURE_SHOT_W   512u        /* MSX VDP / V9968: 512 x 424 */
 #define CAPTURE_SHOT_H   424u
+#define CAPTURE_SHOT_DOTS_V9990 (640u * 480u)   /* B6; 1024 x 240 fits too */
 #define CAPTURE_VIDEO_H  212u
+#define CAPTURE_ROW_MAX  1024u
 
 /* One encoded video frame on its way to the file */
 typedef struct {
@@ -45,14 +52,19 @@ typedef struct {
     void *ctx;
     uint32_t slot_cap;
 
+    snoop_chip_t chip;
     v9968_t  shadow;                 /* registers of the line being drawn */
-    uint16_t row[2][512];
+    v9990_t  gshadow;                /* ... V9990 */
+    const v9968_t *live;             /* V9968: palette entries 16-255 (EPAL) */
+    uint16_t row[2][CAPTURE_ROW_MAX];
 
-    /* screenshot: buffer of CAPTURE_SHOT_W x CAPTURE_SHOT_H */
+    /* screenshot: CAPTURE_SHOT_W x CAPTURE_SHOT_H (MSX VDP, V9968), or
+     * shot_w x shot_h dots in a row (V9990, CAPTURE_SHOT_DOTS_V9990) */
     volatile uint8_t shot;           /* SHOT_* */
     uint16_t *shot_buf;
     unsigned shot_h;                 /* lines captured */
     bool     shot_hires;             /* some line had 512 dots */
+    unsigned shot_w;                 /* V9990: width of this screenshot */
 
     /* video */
     volatile uint8_t rec;            /* REC_* */
@@ -61,6 +73,7 @@ typedef struct {
     videnc_t *enc;
     uint8_t  *enc_prev;              /* VIDENC_MAX_W * VIDENC_MAX_H */
     unsigned vw, vh, fps_div, key_interval;
+    unsigned vdiv;                   /* video uses every vdiv-th line (V9990 B5/B6: 2) */
     unsigned div_count;
     capture_slot_t *slot;            /* frame being encoded */
     unsigned lost;
@@ -73,8 +86,12 @@ typedef struct {
     volatile uint32_t frames, lost_total, lines_missed;
 } capture_t;
 
+/* Starts with the MSX VDP (vram: V9968_VRAM_SIZE_V58 bytes, cleared). */
 void capture_init(capture_t *c, uint8_t *vram, uint16_t *shot_buf,
                   videnc_t *enc, uint8_t *enc_prev);
+/* Follows the chip of snoop_set_chip() (same vram) from now on; `live`
+ * is the snooper's chip. Not while recording. */
+void capture_set_chip(capture_t *c, const snoop_t *live, uint8_t *vram, uint8_t *enc_prev);
 /* Render side: every snapshot, in order (line == height: end of picture). */
 void capture_line(capture_t *c, const snoop_line_t *l);
 
@@ -84,12 +101,26 @@ static inline bool capture_shot_request(capture_t *c) {
     c->shot = SHOT_REQUESTED;
     return true;
 }
-/* Width of the finished screenshot (256 unless a line had 512 dots) */
-static inline unsigned capture_shot_width(const capture_t *c) { return c->shot_hires ? 512 : 256; }
-/* Begins recording at the next frame: w = 256 or 512 (VIDENC_MAX_W). */
-void capture_rec_start(capture_t *c, unsigned w, unsigned fps_div, unsigned key_interval);
+/* Width of the finished screenshot (MSX VDP: 256 unless a line had 512 dots) */
+static inline unsigned capture_shot_width(const capture_t *c) {
+    return c->chip == SNOOP_CHIP_V9990 ? c->shot_w : c->shot_hires ? 512 : 256;
+}
+/* Row y of the finished screenshot: dot x is row[x * *step] */
+static inline const uint16_t *capture_shot_row(const capture_t *c, unsigned y, unsigned *step) {
+    if (c->chip == SNOOP_CHIP_V9990) {
+        *step = 1;
+        return c->shot_buf + y * c->shot_w;
+    }
+    *step = c->shot_hires ? 1 : 2;
+    return c->shot_buf + y * CAPTURE_SHOT_W;
+}
+/* Video size for the picture now on screen and the setting `width` (0 =
+ * auto: 256 or 512 for the MSX VDP; the V9990's width, halved above 512).
+ * vdiv: 2 when only every second line fits (V9990 400/480 lines). */
+void capture_video_size(const snoop_t *s, unsigned width, unsigned *w, unsigned *h, unsigned *vdiv);
+/* Begins recording at the next frame (sizes from capture_video_size). */
+void capture_rec_start(capture_t *c, unsigned w, unsigned h, unsigned vdiv,
+                       unsigned fps_div, unsigned key_interval);
 static inline void capture_rec_stop(capture_t *c) { if (c->rec == REC_ON || c->rec == REC_START) c->rec = REC_STOP; }
-/* True when a 15-bit colour line would be 512 dots in this mode */
-bool capture_mode_hires(const uint8_t regs[28]);
 
 #endif

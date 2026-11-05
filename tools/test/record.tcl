@@ -6,6 +6,13 @@
 #   CAP_SHOT_EVERY  screenshot interval in frames (default 30)
 #   CAP_FRAMES      stop after this many frames
 #   CAP_EXTRA       optional extra script (e.g. a program loader)
+#   CAP_PORTS       port ranges to record, e.g. "0x98-0x9B 0x60-0x6F"
+#                   (default 0x98-0x9B)
+#   CAP_INT         "wired": /INT edges as the slot sees them (the Z80's
+#                   pending interrupt, any source); default: the MSX VDP's
+#                   own interrupt sources
+#   CAP_VIDEOSOURCE screenshot source, e.g. GFX9000
+#   CAP_SHOT_OPTS   screenshot options (default -raw; V9990: -raw -doublesize)
 
 set ::rec_dir   $::env(CAP_RECORD)
 set ::rec_every [expr {[info exists ::env(CAP_SHOT_EVERY)] ? $::env(CAP_SHOT_EVERY) : 30}]
@@ -33,7 +40,8 @@ proc rec_next_frame {} {
     incr ::rec_frame
     if {$::rec_frame % $::rec_every == 0} {
         set name [format "f%06d" $::rec_frame]
-        screenshot -raw [file join $::rec_dir "$name.png"]
+        set opts [expr {[info exists ::env(CAP_SHOT_OPTS)] ? $::env(CAP_SHOT_OPTS) : "-raw"}]
+        screenshot {*}$opts [file join $::rec_dir "$name.png"]
         puts $::rec_fd "s $name [rec_clk]"
     }
     if {$::rec_frame >= $::rec_limit} {
@@ -44,9 +52,23 @@ proc rec_next_frame {} {
     after frame rec_next_frame
 }
 
-debug set_watchpoint write_io {0x98 0x9B} {} rec_write
-debug set_watchpoint read_io  {0x98 0x9B} {} rec_read
-debug probe set_bp VDP.IRQvertical {} {rec_irq VDP.IRQvertical}
-debug probe set_bp VDP.IRQhorizontal {} {rec_irq VDP.IRQhorizontal}
+set ::rec_ports [expr {[info exists ::env(CAP_PORTS)] ? $::env(CAP_PORTS) : "0x98-0x9B"}]
+foreach range $::rec_ports {
+    lassign [split $range -] lo hi
+    debug set_watchpoint write_io [list $lo $hi] {} rec_write
+    debug set_watchpoint read_io  [list $lo $hi] {} rec_read
+}
+if {[info exists ::env(CAP_INT)] && $::env(CAP_INT) eq "wired"} {
+    debug probe set_bp z80.pendingIRQ {} {rec_irq z80.pendingIRQ}
+} else {
+    debug probe set_bp VDP.IRQvertical {} {rec_irq VDP.IRQvertical}
+    debug probe set_bp VDP.IRQhorizontal {} {rec_irq VDP.IRQhorizontal}
+}
+# cartridge video sources exist once the machine runs
+if {[info exists ::env(CAP_VIDEOSOURCE)]} {
+    after time 1 {
+        if {[catch {set ::videosource $::env(CAP_VIDEOSOURCE)} err]} { puts stderr "ERROR: $err"; exit 1 }
+    }
+}
 after frame rec_next_frame
 if {[info exists ::env(CAP_EXTRA)]} { source $::env(CAP_EXTRA) }
