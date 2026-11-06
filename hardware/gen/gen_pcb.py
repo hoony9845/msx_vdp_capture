@@ -160,6 +160,7 @@ SW_CENTRE = {"SW1": (85.0, 26.3), "SW2": (99.7, 26.3)}     # body centres
 # LEDs: cathodes towards the top edge, chained to SW1's GND pad by one track
 # (finish_pcb.py); a routing channel stays free next to the module
 LED_X = (68.0, 70.4, 72.8)
+VDP_LED_X = (26.0, 28.4, 30.8)                  # MSX, V9968, V9990 (top left)
 LED_Y, LED_R_Y = 20.6, 25.2
 PLACE = {
     "J1": (EDGE_PIN1_X - 12 * 2.54, FINGER_Y, 0),
@@ -230,6 +231,9 @@ for i, ref in enumerate(["R6", "R1", "R2", "R3", "R4", "R5"]):
 for i, x in enumerate(LED_X):
     PLACE[f"D{2 + i}"] = (x, LED_Y, 270)             # STAT, REC, SD; cathode up
     PLACE[f"R{7 + i}"] = (x, LED_R_Y, 90)            # LED side up
+for i, x in enumerate(VDP_LED_X):
+    PLACE[f"D{5 + i}"] = (x, LED_Y, 270)             # MSX, V9968, V9990; cathode up
+    PLACE[f"R{12 + i}"] = (x, LED_R_Y, 90)
 for ref, (cx, cy) in SW_CENTRE.items():
     PLACE[ref] = (cx + 2.5, cy - 6.25, 270)          # footprint origin = pin 1 (rotated)
 # Decoupling caps: next to each IC's VCC pin
@@ -393,7 +397,7 @@ def main():
             x, y, _ = PLACE[ref]
             t.SetPosition(V(x, y + (2.6 if ref != "R5" else -2.6)))   # R5: C8 is below it
             t.SetTextAngleDegrees(90)
-        if ref in ("D2", "D3", "D4", "R7", "R8", "R9"):
+        if ref in ("D2", "D3", "D4", "R7", "R8", "R9", "D5", "D6", "D7", "R12", "R13", "R14"):
             t.SetVisible(False)                 # the LED labels sit there
         if ref in ("C13", "C15", "C16"):
             t.SetVisible(False)                 # no room in the ADC column
@@ -497,10 +501,13 @@ def main():
         add_text(board, label, cx, cy + 9.0, 1.2, bold=True)
     for x, label in zip(LED_X, ("STAT", "REC", "SD")):
         add_text(board, label, x, 30.0, 0.8, angle=90)
+    for x, label in zip(VDP_LED_X, ("MSX", "9968", "9990")):
+        add_text(board, label, x, 30.0, 0.8, angle=90)
+    add_text(board, "VDP", VDP_LED_X[1], 33.6, 0.9, bold=True)
     add_text(board, "microSD (back)", PLACE["J2"][0], 37.2, 0.8, layer=pcbnew.B_SilkS)
     add_text(board, "AUDIO IN", PLACE["J3"][0], 33.6, 0.9, bold=True)
     add_text(board, "MSX VDP CAPTURE", 110.5, 59.0, 1.2, bold=True)
-    add_text(board, "RP2350B (Core2350B) rev 0.2", 110.5, 61.1, 0.8)
+    add_text(board, "RP2350B (Core2350B) rev 0.3", 110.5, 61.1, 0.8)
     add_text(board, "hoony9845@gmail.com", 110.5, 62.9, 0.8)
     add_text(board, "Waveshare Core2350B (on pin headers)", 50.0, 50.2, 0.9)
     add_text(board, "LABEL SIDE / PINS 2-50", 75.2, 72.0, 0.9)

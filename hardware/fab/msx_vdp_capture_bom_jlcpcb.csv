@@ -6,6 +6,7 @@ B5819W,D1,D_SOD-123,B5819W,,1,
 green,D2,LED_0805_2012Metric,KT-0805G,,1,
 red,D3,LED_0805_2012Metric,KT-0805R,,1,
 yellow,D4,LED_0805_2012Metric,KT-0805Y,,1,
+blue,"D5,D6,D7",LED_0805_2012Metric,KT-0805B,,3,
 microSD,J2,microSD_HC_Hirose_DM3AT-SF-PEJM5,DM3AT-SF-PEJM5,,1,"Hirose DM3AT-SF-PEJM5 micro SD - BOTTOM side, behind the LEDs (card slot at the top edge)"
 AUDIO IN,J3,Jack_3.5mm_CUI_SJ1-3523N_Horizontal,SJ1-3523N,,1,"CUI SJ1-3523N 3.5mm stereo jack, THT - hand-soldered (snout at the top edge)"
 Waveshare Core2350B,M1,Waveshare_Core2350B,Core2350B2,,1,"Waveshare Core2350B1/B2 (PSRAM version) on 4x 2x8 2.54mm pin headers (PSRAM on its back) - hand-mounted, not assembled by JLCPCB"
@@ -13,6 +14,7 @@ Waveshare Core2350B,M1,Waveshare_Core2350B,Core2350B2,,1,"Waveshare Core2350B1/B
 33,"R6,R11",R_0805_2012Metric,0805W8F330JT5E,,2,
 470,"R7,R8,R9",R_0805_2012Metric,0805W8F4700T5E,,3,
 10,R10,R_0805_2012Metric,0805W8F100JT5E,,1,
+220,"R12,R13,R14",R_0805_2012Metric,0805W8F2200T5E,,3,
 SHOT,SW1,SW_PUSH-12mm,TS-1212 (12x12mm),,1,"12x12mm THT tact switch (4 pins, 12.5 x 5 mm) - hand-soldered"
 REC,SW2,SW_PUSH-12mm,TS-1212 (12x12mm),,1,"12x12mm THT tact switch (4 pins, 12.5 x 5 mm) - hand-soldered"
 74LVC245,"U1,U2,U3",SOIC-20W_7.5x12.8mm_P1.27mm,SN74LVC245ADWR,,3,

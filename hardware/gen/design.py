@@ -128,6 +128,7 @@ GPIO_NETS = {
     32: "SD_DAT0", 33: "SD_DAT3", 34: "SD_SCK", 35: "SD_CMD", 36: "SD_CD",
     37: "BTN_SHOT", 38: "BTN_REC",
     40: "LED_STAT", 41: "LED_REC", 42: "LED_SD",
+    45: "LED_MSX", 46: "LED_V9968", 44: "LED_V9990",      # module's top-left corner
     24: "ADC_SCKI_MCU", 26: "ADC_BCK", 27: "ADC_LRCK", 28: "ADC_DOUT",
 }
 
@@ -210,6 +211,14 @@ for k, (name, colour, mpn) in enumerate([("STAT", "green", "KT-0805G"), ("REC", 
          {"1": f"LED_{name}", "2": f"LED_{name}_A"})
     comp(f"D{2 + k}", "Device:LED", colour, FP_LED, mpn,
          {"2": f"LED_{name}_A", "1": "GND"}, description=f"{name} LED ({colour})")
+
+# VDP LEDs (top left): which VDP is captured, one of them on. Blue: 220R
+# for ~2mA at 3.3V (Vf ~2.8V)
+for k, name in enumerate(["MSX", "V9968", "V9990"]):
+    comp(f"R{12 + k}", "Device:R", "220", FP_R, "0805W8F2200T5E",
+         {"1": f"LED_{name}", "2": f"LED_{name}_A"})
+    comp(f"D{5 + k}", "Device:LED", "blue", FP_LED, "KT-0805B",
+         {"2": f"LED_{name}_A", "1": "GND"}, description=f"VDP LED: {name} (blue)")
 
 # Buttons: 12mm tact switches to GND (internal pull-ups, debounced in firmware)
 comp("SW1", "Switch:SW_Push", "SHOT", "Button_Switch_THT:SW_PUSH-12mm", "TS-1212 (12x12mm)",

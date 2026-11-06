@@ -43,6 +43,11 @@
 #define PIN_LED_REC  41     /* red    */
 #define PIN_LED_SD   42     /* yellow */
 #define PIN_LED_MODULE 39   /* red LED on the Core2350B itself */
+/* which VDP is followed (top left, blue): one of them is on. GP44-46 sit
+ * at the module's corner nearest these LEDs. */
+#define PIN_LED_MSX  45
+#define PIN_LED_V9968 46
+#define PIN_LED_V9990 44
 
 /* ---- PSRAM on the module (Core2350B B1/B2) ---- */
 #if defined(WAVESHARE_CORE2350B)

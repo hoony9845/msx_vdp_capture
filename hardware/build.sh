@@ -9,7 +9,7 @@ python3 gen/gen_project.py $P
 python3 gen/gen_schematic.py $P
 kicad-cli sch export netlist --format kicadsexpr -o $P/$P.net $P/$P.kicad_sch >/dev/null
 (cd gen && PYTHONPATH= python3 gen_pcb.py ../$P ../$P/$P.net)
-(cd gen && FR_ARGS="${FR_ARGS:--us hybrid -hr 1:1}" PYTHONPATH= python3 route.py ../$P ${PASSES:-150})
+(cd gen && FR_ARGS="${FR_ARGS:--us hybrid -hr 1:1}" PYTHONPATH= python3 route.py ../$P ${PASSES:-200})
 (cd gen && PYTHONPATH= python3 finish_pcb.py ../$P)
 
 # Checks: ERC, DRC with schematic parity (fail on any error)

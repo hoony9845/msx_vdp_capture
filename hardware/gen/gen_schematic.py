@@ -121,6 +121,9 @@ for i, ref in enumerate(["R1", "R2", "R3", "R4", "R5", "R6"]):
 for i, ref in enumerate(["R7", "R8", "R9"]):
     PLACE[ref] = (322.58 + i * 22.86, 180.34)
     PLACE[f"D{2 + i}"] = (322.58 + i * 22.86, 200.66)
+for i, ref in enumerate(["R12", "R13", "R14"]):          # VDP LEDs, left of the status LEDs
+    PLACE[ref] = (215.9 + i * 25.4, 180.34)
+    PLACE[f"D{5 + i}"] = (215.9 + i * 25.4, 200.66)
 PLACE["SW1"] = (330.2, 226.06)
 PLACE["SW2"] = (360.68, 226.06)
 for i, ref in enumerate(["C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8"]):
@@ -295,6 +298,7 @@ text("The firmware rebuilds the VDP from the I/O cycles on ports 98h-9Bh, /INT g
 text("CLOCK (3.58MHz) the line timing. U3 channel 8 is unused (input tied low).", 109.22, 40.64, 1.5)
 text("micro SD in SPI mode (SPI0), own 3.3V regulator U4", 320.04, 45.72, 1.5)
 text("Status LEDs: STAT (green), REC (red), SD (yellow)", 309.88, 167.64, 1.5)
+text("VDP LEDs (blue): MSX, V9968, V9990 - the VDP being captured", 215.9, 160.02, 1.5)
 text("12mm tact switches: SHOT (screenshot), REC (start/stop recording)", 309.88, 215.9, 1.5)
 text("Decoupling: 100n per IC, 10u bulk on +5V, +3V3, VBUS and +3V3_SD", 20.32, 236.22, 1.5)
 text("Audio in: PCM1808 master 256 fs, SCKI = clk_sys/20 = 12MHz (GP24 GPOUT2) -> fs 46.875kHz, I2S to GP26-28",
@@ -311,7 +315,7 @@ sch = [
     "(kicad_sch (version 20231120) (generator \"eeschema\") (generator_version \"8.0\")",
     f"  (uuid {q(root_uuid)})",
     "  (paper \"A3\")",
-    f"  (title_block (title \"MSX VDP Capture Cartridge (RP2350, {MODULE_NAME})\") (rev \"0.2\") "
+    f"  (title_block (title \"MSX VDP Capture Cartridge (RP2350, {MODULE_NAME})\") (rev \"0.3\") "
     "(comment 1 \"Generated from hardware/gen/design.py\"))",
     "  (lib_symbols",
     *["    " + lib_texts[l].replace("\n", "\n    ") for l in lib_ids],

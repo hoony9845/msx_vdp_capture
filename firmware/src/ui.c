@@ -10,6 +10,7 @@
 static ui_status_t status = STAT_BOOT;
 static bool rec_on, rec_drop;
 static volatile uint32_t sd_until, shot_until;
+static int chip;
 
 typedef struct {
     uint pin;
@@ -20,8 +21,9 @@ typedef struct {
 static button_t buttons[2] = { { PIN_BTN_SHOT, false, 0 }, { PIN_BTN_REC, false, 0 } };
 
 void ui_init(void) {
-    const uint leds[] = { PIN_LED_STAT, PIN_LED_REC, PIN_LED_SD, PIN_LED_MODULE };
-    for (unsigned i = 0; i < 4; i++) {
+    const uint leds[] = { PIN_LED_STAT, PIN_LED_REC, PIN_LED_SD, PIN_LED_MODULE,
+                          PIN_LED_MSX, PIN_LED_V9968, PIN_LED_V9990 };
+    for (unsigned i = 0; i < sizeof(leds) / sizeof(leds[0]); i++) {
         gpio_init(leds[i]);
         gpio_set_dir(leds[i], GPIO_OUT);
         gpio_put(leds[i], 0);
@@ -34,6 +36,7 @@ void ui_init(void) {
 }
 
 void ui_set_status(ui_status_t s) { status = s; }
+void ui_set_chip(int c) { chip = c; }
 void ui_set_rec(bool on, bool dropping) { rec_on = on; rec_drop = dropping; }
 void ui_flash_shot(void) { shot_until = to_ms_since_boot(get_absolute_time()) + 150u; }
 void ui_sd_activity(void) { sd_until = to_ms_since_boot(get_absolute_time()) + 40u; }
@@ -64,5 +67,8 @@ unsigned ui_poll(void) {
     gpio_put(PIN_LED_REC, rec_on && (!rec_drop || ((now / 125u) & 1)));
     gpio_put(PIN_LED_SD, (int32_t)(sd_until - now) > 0);
     gpio_put(PIN_LED_MODULE, (now / 1000u) & 1);                /* heartbeat */
+    gpio_put(PIN_LED_MSX, chip == 0);
+    gpio_put(PIN_LED_V9968, chip == 1);
+    gpio_put(PIN_LED_V9990, chip == 2);
     return events;
 }

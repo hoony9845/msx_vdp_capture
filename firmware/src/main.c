@@ -201,5 +201,6 @@ int main(void) {
         else if (bus_in_reset()) ui_set_status(STAT_MSX_OFF);
         else ui_set_status(STAT_READY);
         ui_set_rec(storage_recording(), storage_dropping());
+        ui_set_chip(snoop.chip);
     }
 }
