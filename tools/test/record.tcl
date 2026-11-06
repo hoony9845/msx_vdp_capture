@@ -71,4 +71,4 @@ if {[info exists ::env(CAP_VIDEOSOURCE)]} {
     }
 }
 after frame rec_next_frame
-if {[info exists ::env(CAP_EXTRA)]} { source $::env(CAP_EXTRA) }
+if {[info exists ::env(CAP_EXTRA)] && $::env(CAP_EXTRA) ne ""} { source $::env(CAP_EXTRA) }

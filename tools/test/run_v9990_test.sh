@@ -24,10 +24,10 @@ OUT=${1:-$TOP/build-test/v9990}
 . "$V9990/tools/compare/openmsx_env.sh"
 rm -rf "$OUT"; mkdir -p "$OUT"
 
-record() {   # <dir> <machine> <frames> <shot every> <shot options> <openMSX args...>
-    D=$1; M=$2; F=$3; E=$4; O=$5; shift 5
+record() {   # <dir> <machine> <frames> <shot every> <shot options> <extra script> <openMSX args...>
+    D=$1; M=$2; F=$3; E=$4; O=$5; X=$6; shift 6
     mkdir -p "$D/ours"
-    CAP_RECORD=$D CAP_FRAMES=$F CAP_SHOT_EVERY=$E CAP_PORTS="0x98-0x9B 0x60-0x6F" CAP_INT=wired \
+    CAP_EXTRA=$X CAP_RECORD=$D CAP_FRAMES=$F CAP_SHOT_EVERY=$E CAP_PORTS="0x98-0x9B 0x60-0x6F" CAP_INT=wired \
     CAP_VIDEOSOURCE=GFX9000 CAP_SHOT_OPTS="$O" HOME=$OPENMSX_HOME \
     SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \
         timeout 1800 "$OPENMSX_BIN" -machine "$M" -ext gfx9000 -script "$HERE/record.tcl" "$@" \
@@ -43,8 +43,8 @@ fi
 echo "1ed319a7df1341a0e9b068c7a6b59dd95f14f3ad  $ROM" | sha1sum -c --quiet
 D=$OUT/chasehq
 # openMSX counts the frames of both VDPs: 5400 frames are about 50 s
-CAP_EXTRA=$V9990/tools/compare/inputs/chasehq.tcl \
-    record "$D" C-BIOS_MSX2+ 5400 60 "-raw -doublesize" -carta "$ROM" -romtype ASCII16
+record "$D" C-BIOS_MSX2+ 5400 60 "-raw -doublesize" "$V9990/tools/compare/inputs/chasehq.tcl" \
+    -carta "$ROM" -romtype ASCII16
 "$TOP/build-host/replay" "$D/trace.txt" "$D/ours" --chip v9990 --avi "$D/capture.avi" --width 512 | tail -1
 # frames before ~780 show the V9990's power-on state (undefined on hardware)
 python3 "$HERE/compare.py" "$D" 780 | tail -1
@@ -58,7 +58,7 @@ if [ ! -f "$AW_ROM" ]; then
 fi
 "$V9990/tools/compare/setup_machines.sh" >/dev/null
 D=$OUT/anotherworld
-record "$D" C-BIOS_turboR_test 14400 120 " " -carta "$AW_ROM" -romtype ASCII16 -ext moonsound_nowave
+record "$D" C-BIOS_turboR_test 14400 120 " " "" -carta "$AW_ROM" -romtype ASCII16 -ext moonsound_nowave
 "$TOP/build-host/replay" "$D/trace.txt" "$D/ours" --chip v9990 --window 4 2 | tail -1
 # msx_v9990's comparator: its replay's picture layout (.ppm + .size) and
 # calibration shots taken with the same openMSX settings
