@@ -58,6 +58,7 @@ static struct {
     uint8_t port;
     uint8_t *vram;
     geo3d_t *geo;
+    bool keep;
 } chip_req;
 static volatile bool chip_req_pending;
 
@@ -189,7 +190,8 @@ void bus_set_ports(uint8_t vdp_port, int ctrl) {
     ctrl_port = ctrl;
 }
 
-void bus_set_chip(snoop_chip_t chip, uint8_t port, uint8_t *vram, geo3d_t *geo) {
+void bus_set_chip(snoop_chip_t chip, uint8_t port, uint8_t *vram, geo3d_t *geo, bool keep) {
+    chip_req.keep = keep;
     chip_req.chip = chip;
     chip_req.port = port;
     chip_req.vram = vram;
@@ -200,7 +202,8 @@ void bus_set_chip(snoop_chip_t chip, uint8_t port, uint8_t *vram, geo3d_t *geo) 
 }
 
 static void __not_in_flash_func(take_chip_request)(void) {
-    snoop_set_chip(&snoop, chip_req.chip, chip_req.vram, chip_req.geo);
+    if (chip_req.keep) snoop_promote_v9968(&snoop, chip_req.vram, chip_req.geo);
+    else snoop_set_chip(&snoop, chip_req.chip, chip_req.vram, chip_req.geo);
     vdp_mask = snoop_port_mask(chip_req.chip);
     vdp_base = chip_req.port & vdp_mask;
     __dmb();

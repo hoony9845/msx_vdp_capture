@@ -50,6 +50,22 @@ void snoop_set_chip(snoop_t *s, snoop_chip_t chip, uint8_t *vram, geo3d_t *geo) 
     snoop_reset(s);
 }
 
+void snoop_promote_v9968(snoop_t *s, uint8_t *vram, geo3d_t *geo) {
+    if (s->chip != SNOOP_CHIP_MSX) {
+        snoop_set_chip(s, SNOOP_CHIP_V9968, vram, geo);
+        return;
+    }
+    v9968_t *v = &s->vdp;
+    memcpy(vram, v->vram, V9968_VRAM_SIZE_V58);
+    memset(vram + V9968_VRAM_SIZE_V58, 0, V9968_VRAM_SIZE - V9968_VRAM_SIZE_V58);
+    v->vram = vram;
+    v->vram_mask = V9968_VRAM_SIZE - 1u;
+    if (geo) geo3d_reset(geo);
+    v->geo = geo;
+    s->chip = SNOOP_CHIP_V9968;
+    s->ack_edge_valid = false;
+}
+
 void snoop_reset(snoop_t *s) {
     if (s->chip == SNOOP_CHIP_V9990) {
         v9990_reset(&s->gfx);

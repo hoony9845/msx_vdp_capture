@@ -9,7 +9,11 @@
  *                     98h-9Bh: the V9968 core in its V9958 compatible mode,
  *                     TMS9918 machines by the TMS palette (until software
  *                     writes the palette) and the optional register masking
- *   SNOOP_CHIP_V9968  a V9968 cartridge (HRA!, ports 88h-8Fh) with geo3d
+ *   SNOOP_CHIP_V9968  a V9968 (HRA!) with geo3d: the cartridge at 88h-8Fh, or
+ *                     at 98h-9Fh as the MSX2++'s built-in VDP (or the
+ *                     cartridge with its DIP switch on 98h), where it is the
+ *                     MSX's VDP and snoop_promote_v9968() takes over the
+ *                     state followed so far
  *   SNOOP_CHIP_V9990  a V9990 cartridge (GFX9000 / PowerGraph, 60h-6Fh)
  *
  *   I/O cycles   : snoop_io() for every access to the chip's ports
@@ -112,6 +116,12 @@ void snoop_init(snoop_t *s, uint8_t *vram, snoop_line_fn on_line, void *ctx);
  * vram: V9968_VRAM_SIZE_V58 (MSX), V9968_VRAM_SIZE (V9968) or
  * V9990_VRAM_SIZE bytes; geo: the V9968's geo3d unit (V9968 only). */
 void snoop_set_chip(snoop_t *s, snoop_chip_t chip, uint8_t *vram, geo3d_t *geo);
+/* MSX VDP -> V9968 at the same ports, keeping the state: the MSX VDP is
+ * followed as the V9968 core in its power-on (V9958 compatible) mode, so a
+ * built-in V9968 continues seamlessly from the BIOS's start-up. The 128KB
+ * VRAM is copied into `vram` (V9968_VRAM_SIZE bytes, the rest cleared)
+ * before `geo` is cleared, so geo may reuse the old VRAM's memory. */
+void snoop_promote_v9968(snoop_t *s, uint8_t *vram, geo3d_t *geo);
 void snoop_reset(snoop_t *s);                    /* MSX /RESET */
 
 /* Ports of a chip: base and the mask of the decoded address bits */

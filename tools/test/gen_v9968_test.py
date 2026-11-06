@@ -18,13 +18,19 @@ interrupts disabled:
 At the end it keeps waiting for frames. The MSX VDP's interrupt is switched
 off, so /INT carries the V9968's frame interrupts only.
 
-    python3 gen_v9968_test.py <scene.txt> <program.bin> <loader.tcl>
+--base 98: the V9968 is the MSX's own VDP at 98h-9Fh (MSX2++ built-in, or
+the cartridge with its DIP switch on 98h); the scene's ports are moved there.
+
+    python3 gen_v9968_test.py <scene.txt> <program.bin> <loader.tcl> [--base 98]
 """
 import sys
 
 ORG = 0x8000
 LIMIT = 0xF000
 OP_IN, OP_WAIT, OP_FRAME, OP_END = 1, 2, 3, 4
+
+
+BASE = 0x88
 
 
 def table(trace_lines):
@@ -38,7 +44,7 @@ def table(trace_lines):
         if p[0] == "w":
             port, val = int(p[1], 16), int(p[2], 16)
             assert 0x88 <= port <= 0x8F, ln
-            t += bytes((port, val))
+            t += bytes((port - 0x88 + BASE, val))
             if port == 0x89:                    # follow R#1 (IE0 is ours)
                 if second and val & 0x80 and (val & 0x3F) == 1:
                     r1 = latch
@@ -47,7 +53,7 @@ def table(trace_lines):
             elif port == 0x88:
                 second = False
         elif p[0] == "r":
-            t += bytes((OP_IN, int(p[1], 16)))
+            t += bytes((OP_IN, int(p[1], 16) - 0x88 + BASE))
             if int(p[1], 16) in (0x88, 0x89):
                 second = False
         elif p[0] == "wait_ce":
@@ -83,18 +89,21 @@ def program(tab):
     def out_a(port, v):
         b(0x3E, v, 0xD3, port)                  # LD A,v / OUT (port),A
 
-    def v_reg(r, v):                            # V9968 register through 89h
-        out_a(0x89, v)
-        out_a(0x89, 0x80 | r)
+    P1, PG = BASE + 1, BASE + 5                 # control/status, geo3d index
+
+    def v_reg(r, v):                            # V9968 register through port 1
+        out_a(P1, v)
+        out_a(P1, 0x80 | r)
 
     b(0xF3)                                     # DI
-    out_a(0x99, 0x40)                           # MSX VDP R#1: no IE0
-    out_a(0x99, 0x81)
-    b(0xDB, 0x99)                               # IN A,(99h): clear its F flag
+    if BASE != 0x98:
+        out_a(0x99, 0x40)                       # MSX VDP R#1: no IE0
+        out_a(0x99, 0x81)
+        b(0xDB, 0x99)                           # IN A,(99h): clear its F flag
     abs16(0x21, "table")                        # LD HL,table
     L("next")
     b(0x7E, 0x23)                               # LD A,(HL) / INC HL
-    b(0xFE, 0x88)                               # CP 88h
+    b(0xFE, OP_END + 1)                         # CP 5: ports are above
     jr(0x30, "do_out")                          # JR NC
     b(0xFE, OP_IN)
     jr(0x28, "do_in")                           # JR Z
@@ -124,21 +133,21 @@ def program(tab):
 
     L("frame")                                  # (HL) = R#1 with IE0; HL++
     v_reg(15, 0)
-    b(0x7E, 0x23, 0xD3, 0x89)                   # LD A,(HL) / INC HL / OUT (89h),A
-    out_a(0x89, 0x81)
-    b(0xDB, 0x89)                               # IN A,(89h): stale flag
+    b(0x7E, 0x23, 0xD3, P1)                     # LD A,(HL) / INC HL / OUT (port 1),A
+    out_a(P1, 0x81)
+    b(0xDB, P1)                                 # IN A,(port 1): stale flag
     L("fw")
-    b(0xDB, 0x89, 0x07)                         # IN A,(89h) / RLCA
+    b(0xDB, P1, 0x07)                           # IN A,(port 1) / RLCA
     jr(0x30, "fw")                              # JR NC
     b(0xC9)
 
     L("wait")
     L("gw")
-    b(0xDB, 0x8D, 0x0F)                         # IN A,(8Dh) / RRCA: geo3d busy
+    b(0xDB, PG, 0x0F)                           # IN A,(geo3d) / RRCA: busy
     jr(0x38, "gw")                              # JR C
     v_reg(15, 2)
     L("cw")
-    b(0xDB, 0x89, 0x0F)                         # S#2 / RRCA: CE
+    b(0xDB, P1, 0x0F)                           # S#2 / RRCA: CE
     jr(0x38, "cw")
     v_reg(15, 0)
     b(0xC9)
@@ -160,6 +169,9 @@ def program(tab):
 
 
 def main():
+    global BASE
+    if "--base" in sys.argv:
+        BASE = int(sys.argv[sys.argv.index("--base") + 1], 16)
     prog = program(table(open(sys.argv[1]).read().splitlines()))
     with open(sys.argv[2], "wb") as f:
         f.write(prog)

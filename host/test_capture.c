@@ -214,6 +214,55 @@ static void test_snoop_v9990(void) {
     CHECK(frames_seen >= 29 && frames_seen <= 31, "frames %u", frames_seen);
 }
 
+/* MSX VDP -> built-in V9968 at 98h: the state followed since power-on is
+ * kept (VRAM, registers, palette, scan phase), then the V9968 ports work. */
+static uint8_t vram2[V9968_VRAM_SIZE];
+static geo3d_t geo;
+
+static void test_promote_v9968(void) {
+    static snoop_t s;
+    snoop_init(&s, vram, NULL, NULL);
+    reg(&s, 1, 0x60);
+    reg(&s, 9, 0x80);
+    reg(&s, 14, 0x01);                          /* VRAM 0x4000 + 0x123 */
+    snoop_io(&s, 1, false, 0x23);
+    snoop_io(&s, 1, false, 0x40 | 0x01);
+    for (int i = 0; i < 16; i++) snoop_io(&s, 0, false, (uint8_t)(0xA0 + i));
+    reg(&s, 16, 3);                             /* palette 3 */
+    snoop_io(&s, 2, false, 0x70);
+    snoop_io(&s, 2, false, 0x05);
+    snoop_advance(&s, 100000);
+    snoop_int_edge(&s, 100000);
+    unsigned line = s.line;
+    uint32_t line_clk = s.line_clk;
+    uint16_t pal3 = s.vdp.palette[3];
+
+    memset(vram2, 0x55, sizeof(vram2));
+    snoop_promote_v9968(&s, vram2, &geo);
+    CHECK(s.chip == SNOOP_CHIP_V9968, "chip %d", s.chip);
+    CHECK(!memcmp(vram2 + 0x4123, "\xA0\xA1\xA2\xA3", 4), "VRAM kept");
+    CHECK(vram2[V9968_VRAM_SIZE_V58] == 0 && vram2[V9968_VRAM_SIZE - 1] == 0, "upper VRAM cleared");
+    CHECK(s.vdp.regs[1] == 0x60 && s.vdp.regs[9] == 0x80, "registers kept");
+    CHECK(s.vdp.palette[3] == pal3, "palette kept");
+    CHECK(s.line == line && s.line_clk == line_clk && s.locked, "scan phase kept");
+    CHECK(s.vdp.vram_mask == V9968_VRAM_SIZE - 1u && s.vdp.geo == &geo, "V9968 setup");
+
+    /* V9968 extensions through the 8-port block: unlock (port 4), R#21 = 0
+     * (V9968 mode), R#20; VRAM above 128KB; geo3d answers on port 5 */
+    snoop_io(&s, 4, false, 0x00);
+    reg(&s, 21, 0x00);
+    reg(&s, 20, 0x08);
+    CHECK(s.vdp.regs[21] == 0 && s.vdp.regs[20] == 0x08, "R#20/R#21 after unlock: %02X %02X",
+          s.vdp.regs[20], s.vdp.regs[21]);
+    reg(&s, 14, 0x0C);                          /* VRAM 0x30000 */
+    snoop_io(&s, 1, false, 0x00);
+    snoop_io(&s, 1, false, 0x40);
+    snoop_io(&s, 0, false, 0x77);
+    CHECK(vram2[0x30000] == 0x77, "VRAM above 128KB: %02X", vram2[0x30000]);
+    CHECK(v9968_peek_port(&s.vdp, 5) != 0xFF, "geo3d status");
+    printf("  promote: VRAM, registers, palette, phase kept; V9968 ports work\n");
+}
+
 /* ---- AVI with sound: 120 NTSC frames + 440Hz (L) / 880Hz (R) at the
  * nominal 46875Hz, header rate patched to the "measured" 46870Hz ---- */
 static int fw(void *h, const void *d, uint32_t n) { return fwrite(d, 1, n, h) == n ? 0 : -1; }
@@ -269,6 +318,7 @@ int main(int argc, char **argv) {
     printf("snoop\n");
     test_snoop();
     test_snoop_v9990();
+    test_promote_v9968();
     printf("avi with audio\n");
     test_avi_audio(argc > 1 ? argv[1] : "test_audio.avi");
     printf(failures ? "%d FAILURES\n" : "all tests passed\n", failures);

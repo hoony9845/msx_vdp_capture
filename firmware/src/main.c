@@ -86,7 +86,8 @@ static uint32_t __not_in_flash_func(audio_now)(void *ctx) {
 /* Follows the chip of the settings (after the card is mounted). The MSX
  * VDP is followed from power-on; an external chip's state starts when
  * this runs (the BIOS does not touch it, software that uses it loads
- * later). */
+ * later). A V9968 at the MSX VDP's own ports (MSX2++ built-in, or the
+ * cartridge set to 98h) is the MSX's VDP: it takes over the state. */
 static void select_chip(snoop_chip_t chip, uint8_t port) {
     uint8_t *vram = storage_layout(chip), *prev;
     geo3d_t *geo = NULL;
@@ -103,12 +104,14 @@ static void select_chip(snoop_chip_t chip, uint8_t port) {
         prev = pool + POOL_PREV_MSX;
         break;
     }
+    bool keep = chip == SNOOP_CHIP_V9968 && snoop.chip == SNOOP_CHIP_MSX &&
+                (port & 0xF8) == (config.vdp_port & 0xF8);
     irq_set_enabled(SIO_IRQ_FIFO, false);
-    bus_set_chip(chip, port, vram, geo);
+    bus_set_chip(chip, port, vram, geo, keep);
     capture_set_chip(&cap, &snoop, vram, prev);
     line_queue.tail = line_queue.head;              /* lines of the old chip */
     irq_set_enabled(SIO_IRQ_FIFO, true);
-    printf("following the %s at %02Xh\n", snoop_chip_name(chip), port);
+    printf("following the %s at %02Xh%s\n", snoop_chip_name(chip), port, keep ? " (state kept)" : "");
 }
 
 static void halt(const char *why) {

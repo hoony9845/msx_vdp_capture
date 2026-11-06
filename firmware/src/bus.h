@@ -34,9 +34,10 @@ void bus_core1_main(void);
 /* Ports from the settings file (may change after boot): the followed
  * chip's base port and the control port */
 void bus_set_ports(uint8_t vdp_port, int ctrl_port);
-/* Follows another chip from now on (snoop_set_chip on core1): returns once
- * core1 has switched. vram/geo as for snoop_set_chip. */
-void bus_set_chip(snoop_chip_t chip, uint8_t port, uint8_t *vram, geo3d_t *geo);
+/* Follows another chip from now on (snoop_set_chip on core1, or with
+ * `keep` snoop_promote_v9968): returns once core1 has switched. vram/geo
+ * as for snoop_set_chip. */
+void bus_set_chip(snoop_chip_t chip, uint8_t port, uint8_t *vram, geo3d_t *geo, bool keep);
 /* Command written by the MSX to the control port (0 = none); read-and-clear */
 uint8_t bus_take_ctrl_command(void);
 bool bus_clock_from_slot(void);      /* timebase is the slot CLOCK pin */

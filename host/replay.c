@@ -7,6 +7,9 @@
  *
  * --chip: the VDP to follow (default: the MSX's own VDP at 98h), --port its
  * base port (default 98h / 88h / 60h). Accesses to other ports are ignored.
+ * --switch-at clk: start with the MSX VDP at 98h and change to --chip at
+ * this Z80 clock count, as the cartridge does once the SD card is mounted
+ * (a V9968 at 98h keeps the state: snoop_promote_v9968).
  * --window B A: also write the B frames before each shot (<name>__o-1 ..)
  * and the A frames after it (<name>__o1 ..): openMSX's screenshot of a
  * cartridge VDP running on its own timing may show a neighbouring frame.
@@ -31,6 +34,7 @@
 #include "snoop.h"
 
 static uint8_t vram[V9990_VRAM_SIZE];
+static uint8_t vram_ext[V9990_VRAM_SIZE];   /* --switch-at: the new chip's (PSRAM on the cartridge) */
 static geo3d_t geo;
 static uint16_t shot_buf[CAPTURE_SHOT_DOTS_V9990 > CAPTURE_SHOT_W * CAPTURE_SHOT_H ?
                          CAPTURE_SHOT_DOTS_V9990 : CAPTURE_SHOT_W * CAPTURE_SHOT_H];
@@ -185,11 +189,13 @@ int main(int argc, char **argv) {
     unsigned fps_div = 1, width = 0;
     snoop_chip_t chip = SNOOP_CHIP_MSX;
     int base = -1;
+    long long switch_at = -1;
     for (int i = 3; i + 1 < argc; i++) {
         if (!strcmp(argv[i], "--avi")) avi_path = argv[++i];
         else if (!strcmp(argv[i], "--fps-div")) fps_div = (unsigned)atoi(argv[++i]);
         else if (!strcmp(argv[i], "--width")) width = (unsigned)atoi(argv[++i]);
         else if (!strcmp(argv[i], "--port")) base = (int)strtoul(argv[++i], NULL, 16);
+        else if (!strcmp(argv[i], "--switch-at")) switch_at = atoll(argv[++i]);
         else if (!strcmp(argv[i], "--window") && i + 2 < argc) {
             win_before = (unsigned)atoi(argv[++i]);
             win_after = (unsigned)atoi(argv[++i]);
@@ -200,8 +206,14 @@ int main(int argc, char **argv) {
             chip = !strcmp(c, "v9990") ? SNOOP_CHIP_V9990 : !strcmp(c, "v9968") ? SNOOP_CHIP_V9968 : SNOOP_CHIP_MSX;
         }
     }
-    uint8_t mask = snoop_port_mask(chip);
     if (base < 0) base = snoop_default_port(chip);
+    snoop_chip_t want = chip;
+    int want_base = base;
+    if (switch_at >= 0) {                 /* the MSX VDP first */
+        chip = SNOOP_CHIP_MSX;
+        base = 0x98;
+    }
+    uint8_t mask = snoop_port_mask(chip);
     for (int i = 3; i < argc; i++) if (!strcmp(argv[i], "--shot-next")) shot_next = true;
     out_dir = argv[2];
     FILE *in = fopen(argv[1], "r");
@@ -220,11 +232,29 @@ int main(int argc, char **argv) {
 
     char line[256];
     uint32_t clk = 0;
+    bool switched = switch_at < 0;
     unsigned waits = 0;
     while (fgets(line, sizeof(line), in)) {
         char op[8], name[128];
         unsigned port, val;
         unsigned long long t;
+        if (!switched) {
+            const char *p = strrchr(line, ' ');                 /* time: the last field */
+            unsigned long long now = p ? strtoull(p + 1, NULL, 10) : 0;
+            if ((long long)now >= switch_at) {
+                snoop_advance(&snoop, (uint32_t)switch_at);
+                bool keep = want == SNOOP_CHIP_V9968 && (want_base & 0xF8) == 0x98;
+                if (keep) snoop_promote_v9968(&snoop, vram_ext, &geo);
+                else snoop_set_chip(&snoop, want, vram_ext, want == SNOOP_CHIP_V9968 ? &geo : NULL);
+                capture_set_chip(&cap, &snoop, vram_ext, enc_prev);
+                chip = want;
+                base = want_base;
+                mask = snoop_port_mask(chip);
+                switched = true;
+                printf("switched to the %s at %02Xh%s at %llu\n", snoop_chip_name(chip), base,
+                       keep ? " (state kept)" : "", (unsigned long long)switch_at);
+            }
+        }
         if (sscanf(line, "w %x %x %llu", &port, &val, &t) == 3 && line[0] == 'w') {
             clk = (uint32_t)t;
             snoop_advance(&snoop, clk);

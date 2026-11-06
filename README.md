@@ -28,7 +28,7 @@ RP2350 안에 MSX의 VDP(V9958 호환, V9938/TMS9918 포함)를 똑같이 다시
 | 키 | 기본값 | 설명 |
 |---|---|---|
 | `chip` | `msx` | 캡쳐할 VDP: `msx` (본체) / `v9968` (V9968 카트리지) / `v9990` (GFX9000 등). [docs/external_vdp.md](docs/external_vdp.md) |
-| `chip_port` | `auto` | 외장 칩의 포트 (16진수). `auto` = 88 (V9968) / 60 (V9990) |
+| `chip_port` | `auto` | 외장 칩의 포트 (16진수). `auto` = 88 (V9968) / 60 (V9990). 본체에 내장된 V9968(MSX2++)이나 98h로 설정한 V9968 카트리지는 `98` |
 | `port` | `98` | 본체 VDP 포트 (16진수) |
 | `vdp` | `auto` | `auto` (V9938/V9958, 대부분의 MSX1 소프트웨어도 맞음) / `tms9918` (레지스터 번호 3비트) |
 | `palette` | `auto` | `auto`: 소프트웨어가 팔레트를 쓰기 전까지 TMS9918 색 (MSX1), 이후 팔레트 / `msx2` / `tms` |
