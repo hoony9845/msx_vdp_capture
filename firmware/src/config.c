@@ -13,11 +13,10 @@ config_t config;
 static const char default_ini[] =
     "; MSX VDP capture cartridge settings (read at power-on)\r\n"
     "\r\n"
-    "; VDP to capture: msx (the MSX's own VDP), v9968 (V9968 cartridge, with\r\n"
-    "; geo3d) or v9990 (GFX9000 / PowerGraph). One at a time.\r\n"
-    "chip=msx\r\n"
-    "; I/O port of the external chip (hex): auto = 88 (V9968) / 60 (V9990).\r\n"
-    "; A V9968 built into the MSX (or the cartridge set to 98h): chip_port=98\r\n"
+    "; The VDP to capture is set with the DIP switch on the cartridge:\r\n"
+    ";   all OFF = MSX VDP, 1 = V9968, 2 = V9990, 3 = V9968 at 98h (MSX2++).\r\n"
+    "; I/O port of the external chip (hex) for switch 1 or 2:\r\n"
+    "; auto = 88 (V9968) / 60 (V9990)\r\n"
     "chip_port=auto\r\n"
     "; I/O port of the MSX VDP (hex). 98 on every MSX.\r\n"
     "port=98\r\n"
@@ -43,7 +42,6 @@ static const char default_ini[] =
     "audio=stereo\r\n";
 
 void config_defaults(config_t *c) {
-    c->chip = SNOOP_CHIP_MSX;
     c->chip_port = -1;
     c->vdp_port = 0x98;
     c->vdp_type = SNOOP_VDP_AUTO;
@@ -64,9 +62,7 @@ static char *trim(char *s) {
 }
 
 static void set(config_t *c, const char *k, const char *v) {
-    if (!strcmp(k, "chip")) {
-        c->chip = !strcmp(v, "v9990") ? SNOOP_CHIP_V9990 : !strcmp(v, "v9968") ? SNOOP_CHIP_V9968 : SNOOP_CHIP_MSX;
-    } else if (!strcmp(k, "chip_port")) {
+    if (!strcmp(k, "chip_port")) {
         c->chip_port = !strcmp(v, "auto") || !*v ? -1 : (int)(strtoul(v, NULL, 16) & 0xFF);
     } else if (!strcmp(k, "port")) {
         c->vdp_port = (uint8_t)strtoul(v, NULL, 16);
@@ -91,9 +87,8 @@ static void set(config_t *c, const char *k, const char *v) {
     }
 }
 
-uint8_t config_chip_port(const config_t *c) {
-    if (c->chip == SNOOP_CHIP_MSX) return c->vdp_port;
-    return c->chip_port >= 0 ? (uint8_t)c->chip_port : snoop_default_port((snoop_chip_t)c->chip);
+uint8_t config_chip_port(const config_t *c, int chip) {
+    return c->chip_port >= 0 ? (uint8_t)c->chip_port : snoop_default_port((snoop_chip_t)chip);
 }
 
 void config_load(const char *path) {

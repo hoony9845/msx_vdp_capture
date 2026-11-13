@@ -47,7 +47,7 @@ def _corner(cx, cy, a0, a1, r=1.0, n=6):
              round(cy + r * math.sin(math.radians(a0 + (a1 - a0) * i / n)), 4)) for i in range(n + 1)]
 
 
-BOARD_TOP = 18.038
+BOARD_TOP = 16.038          # rev 0.4: 2mm higher than the Overrich-case outline (18.038)
 BOARD_LEFT, BOARD_RIGHT = 19.602, 120.692
 TONGUE_TOP = 70.918
 TONGUE_LEFT, TONGUE_RIGHT = 42.812, 107.597
@@ -108,6 +108,98 @@ def write_core2350b_footprint():
         f.write("\n".join(lines) + "\n")
 
 
+def _write_fp(name, lines):
+    os.makedirs(lib_dir, exist_ok=True)
+    with open(os.path.join(lib_dir, name + ".kicad_mod"), "w") as f:
+        f.write("\n".join(lines) + "\n")
+
+
+def _fp_head(name, descr, tags, ref, ref_y, value_y):
+    u = lambda: str(uuid.uuid4())
+    font = "(effects (font (size 1 1) (thickness 0.15)))"
+    return [
+        f'(footprint "{name}" (version 20240108) (generator "pcbnew") (generator_version "8.0") (layer "F.Cu")',
+        f'  (descr "{descr}")',
+        f'  (tags "{tags}")',
+        f'  (property "Reference" "{ref}" (at 0 {ref_y} 0) (layer "F.SilkS") (uuid "{u()}") {font})',
+        f'  (property "Value" "{name}" (at 0 {value_y} 0) (layer "F.Fab") (uuid "{u()}") {font})',
+        f'  (property "Footprint" "" (at 0 0 0) (layer "F.Fab") (hide yes) (uuid "{u()}") {font})',
+        f'  (property "Datasheet" "" (at 0 0 0) (layer "F.Fab") (hide yes) (uuid "{u()}") {font})',
+        f'  (property "Description" "" (at 0 0 0) (layer "F.Fab") (hide yes) (uuid "{u()}") {font})',
+        '  (attr through_hole)',
+    ]
+
+
+def _rect(x0, y0, x1, y1, layer, w):
+    return (f'  (fp_rect (start {x0:.3f} {y0:.3f}) (end {x1:.3f} {y1:.3f}) (stroke (width {w}) (type default)) '
+            f'(fill none) (layer "{layer}") (uuid "{uuid.uuid4()}"))')
+
+
+def _line(x0, y0, x1, y1, layer, w):
+    return (f'  (fp_line (start {x0:.3f} {y0:.3f}) (end {x1:.3f} {y1:.3f}) (stroke (width {w}) (type default)) '
+            f'(layer "{layer}") (uuid "{uuid.uuid4()}"))')
+
+
+def _pad(num, x, y, size, drill, shape="circle", solid=False):
+    zc = " (zone_connect 2)" if solid else ""
+    return (f'  (pad "{num}" thru_hole {shape} (at {x:.3f} {y:.3f}) (size {size} {size}) (drill {drill}) '
+            f'(layers "*.Cu" "*.Mask") (remove_unused_layers no){zc} (uuid "{uuid.uuid4()}"))')
+
+
+def write_tact_footprint():
+    """Koreana KLT-1105V(E) right-angle tact switch (drawing KLT-1105V-SMT-A):
+    body 7.0 wide, 6.5 deep, button (3.5mm) out of the front face, its axis
+    4.0mm above the board. Origin = middle of the front face; the button
+    points to -y. Terminals 4.5mm apart, 2.5mm behind the front face
+    (holes 1.0); bracket legs 7.0mm apart, 2.5mm further back (holes 1.3,
+    soldered, numbered 2 = GND with the left terminal: the metal bracket is
+    grounded, and the LED GND chain may pass it). The GND terminal joins
+    the pour solid: next to the edge and the LED chain there is room for
+    only one thermal spoke."""
+    name = "SW_Tactile_Angled_KLT-1105V"
+    L = _fp_head(name, "Koreana KLT-1105V/KLT-1105VE right-angle tact switch, 7.0x6.5mm body, "
+                 "terminals 4.5mm, bracket 7.0mm. Origin = middle of the body front face (board edge)",
+                 "tact switch right angle side push", "SW**", 8.2, 9.6)
+    L += [_pad("1", 2.25, 2.5, 1.8, 1.0, "rect"), _pad("2", -2.25, 2.5, 1.8, 1.0, solid=True),
+          _pad("2", 3.5, 5.0, 2.1, 1.3), _pad("2", -3.5, 5.0, 2.1, 1.3)]   # bracket = GND
+    L.append(_rect(-3.5, 0, 3.5, 6.5, "F.Fab", 0.1))
+    L.append(_rect(-1.75, -1.35, 1.75, 0, "F.Fab", 0.1))            # button (standard length)
+    # silkscreen: body sides and rear, clear of the pads
+    for x in (-3.62, 3.62):
+        L.append(_line(x, 0.3, x, 3.6, "F.SilkS", 0.12))
+    L.append(_line(-2.2, 6.62, 2.2, 6.62, "F.SilkS", 0.12))
+    L.append(_rect(-4.6, -1.6, 4.6, 6.85, "F.CrtYd", 0.05))
+    L.append(")")
+    _write_fp(name, L)
+
+
+def write_dip_footprint():
+    """3-position piano DIP switch, OTAX KSP 03H / SAB NPH03GR (SAB NP
+    series spec SP-005): body 8.62 x 9.40, 6.5 high, pins 2.54mm in two rows
+    7.62mm apart (0.89mm in from the body sides), keys sticking out 1.47mm
+    from one long side at the top. Origin = middle of the key side of the
+    body; keys to -y. Pins 1-3 on the key row (left to right, switch 1 at the
+    left), 4-6 on the back row (pin 4 opposite pin 3)."""
+    name = "SW_DIP_x03_Piano_NPH"
+    L = _fp_head(name, "3-position piano type DIP switch (OTAX KSP 03H, SAB NPH03GR), 2.54mm pitch, "
+                 "rows 7.62mm, body 8.62x9.40mm, keys 1.47mm out of the front side. Origin = middle of "
+                 "the key side", "DIP switch piano right angle", "SW**", 11.0, 12.4)
+    for k in range(3):
+        x = (k - 1) * 2.54
+        L.append(_pad(str(k + 1), x, 0.89, 1.5, 0.9, "rect" if k == 0 else "circle"))
+        L.append(_pad(str(6 - k), x, 0.89 + 7.62, 1.5, 0.9))
+    L.append(_rect(-4.31, 0, 4.31, 9.40, "F.Fab", 0.1))
+    for k in range(3):
+        x = (k - 1) * 2.54
+        L.append(_rect(x - 0.7, -1.47, x + 0.7, 0, "F.Fab", 0.1))   # keys
+    for x in (-4.43, 4.43):
+        L.append(_line(x, 0.1, x, 9.52, "F.SilkS", 0.12))
+    L.append(_line(-4.43, 9.52, 4.43, 9.52, "F.SilkS", 0.12))
+    L.append(_rect(-4.6, -1.7, 4.6, 9.7, "F.CrtYd", 0.05))
+    L.append(")")
+    _write_fp(name, L)
+
+
 def write_edge_footprint():
     """MSX edge connector: odd pins on B.Cu, even on F.Cu, pin 1/2 on the right
     when viewed from the front. Pin 44 (SW1) is 1mm shorter at the edge side."""
@@ -149,18 +241,25 @@ def write_edge_footprint():
 # ---------------------------------------------------------------------------
 # Placement: ref -> (x, y, rotation_deg)   (all parts on the front side)
 #
-#   top edge  : [LEDs, micro SD behind them on the back] [SW1 SHOT] [SW2 REC]
+#   top edge  : [DIP VDP select, VDP LEDs] [LEDs, micro SD behind them on
+#               the back] [SW1 SHOT] [SW2 REC] [audio jack]
 #   middle    : Core2350B (left), SD pull-ups + 3.3V regulator below the LEDs
 #   above the fingers: the three bus buffers
 # ---------------------------------------------------------------------------
-# 12mm switches rotated 270 deg: the 12.5mm pad pitch runs vertically, so
-# two switches fit side by side (courtyards 14.5 wide); the GND pads (pin 2)
-# are the left column
-SW_CENTRE = {"SW1": (85.0, 26.3), "SW2": (99.7, 26.3)}     # body centres
+# Right-angle tact switches, body front flush with the top edge, buttons
+# above it: reachable with a cartridge in the slot in front. Right of the
+# micro SD on the back (its shell ends at x 78.9). Pin 2 (GND) at the left.
+SW_X = {"SW1": 84.5, "SW2": 95.0}                         # body centres
+SW_GND_X = SW_X["SW1"] - 2.25                             # SW1 pin 2
+# VDP select DIP switch at the top of the LEFT edge, rotated so the keys
+# stick out of the side (body 0.4mm in, so the key-row pads stay 0.5mm off
+# the edge). Rotated 90: switch 1 at the bottom, 3 at the top.
+DIP_Y, DIP_INSET = 21.6, 0.4
+DIP_LEGEND_X = 24.7
 # LEDs: cathodes towards the top edge, chained to SW1's GND pad by one track
 # (finish_pcb.py); a routing channel stays free next to the module
 LED_X = (68.0, 70.4, 72.8)
-VDP_LED_X = (26.0, 28.4, 30.8)                  # MSX, V9968, V9990 (top left)
+VDP_LED_X = (31.0, 33.2, 35.4)                  # MSX, V9968, V9990 (right of the DIP switch)
 LED_Y, LED_R_Y = 20.6, 25.2
 PLACE = {
     "J1": (EDGE_PIN1_X - 12 * 2.54, FINGER_Y, 0),
@@ -176,7 +275,7 @@ PLACE = {
     "C5": (35.0, 43.62, 180),        # +3V3 bulk, fed by a fixed track from the 3V3 pin
     # micro SD on the BACK, behind the LEDs, roughly in the middle of the
     # board width; card slot at the top edge, shield tabs 0.3mm from it
-    "J2": (71.0, 26.8, 180),
+    "J2": (71.0, 24.8, 180),         # rev 0.4: 2mm up with the top edge
     "U4": (84.0, 41.0, 0),           # SD 3.3V regulator
     "C6": (87.6, 41.0, 90),          # its input (VBUS)
     "C7": (84.0, 45.0, 0),           # its output
@@ -186,9 +285,9 @@ BACK = {"J2"}                        # parts mounted on the back side
 # audio input: jack at the top-right edge (rotated so the plug enters from the
 # top), the ADC and its parts below it
 PLACE.update({
-    # SJ1-3523N (THT), rotated 180 so the snout points up: snout 0.5mm over
-    # the edge, tip pin at the left (x - 5), ring pin at the right (x + 5)
-    "J3": (113.9, 18.038 + 5.8, 180),
+    # SJ1-3523N (THT), rotated 90 so the snout points right: plug from the
+    # side, snout 0.5mm over the right edge, near the top
+    "J3": (BOARD_RIGHT - 5.8, 23.2, 90),
     "C11": (115.3, 36.0, 270),       # L coupling (jack tip), jack side up
     "C12": (117.5, 36.0, 270),       # R coupling (jack ring)
     "U5": (111.0, 43.0, 0),          # PCM1808, VINL/VINR at the top right
@@ -234,8 +333,9 @@ for i, x in enumerate(LED_X):
 for i, x in enumerate(VDP_LED_X):
     PLACE[f"D{5 + i}"] = (x, LED_Y, 270)             # MSX, V9968, V9990; cathode up
     PLACE[f"R{12 + i}"] = (x, LED_R_Y, 90)
-for ref, (cx, cy) in SW_CENTRE.items():
-    PLACE[ref] = (cx + 2.5, cy - 6.25, 270)          # footprint origin = pin 1 (rotated)
+for ref, x in SW_X.items():
+    PLACE[ref] = (x, BOARD_TOP, 0)                   # footprint origin = body front face
+PLACE["SW3"] = (BOARD_LEFT + DIP_INSET, DIP_Y, 90)
 # Decoupling caps: next to each IC's VCC pin
 DECOUPLE = {"C1": "U1", "C2": "U2", "C3": "U3"}
 
@@ -339,6 +439,8 @@ def add_rule_area(board, pts, layers, no_vias=True, no_tracks=False, no_pour=Tru
 def main():
     write_edge_footprint()
     write_core2350b_footprint()
+    write_tact_footprint()
+    write_dip_footprint()
     comps, nets = load_netlist(netlist_path)
 
     board = pcbnew.NewBoard(pcb_path)
@@ -407,8 +509,11 @@ def main():
             t.SetPosition(V(x, y + 2.8))
             t.SetTextAngleDegrees(90)
         if ref in ("SW1", "SW2"):
-            cx, cy = SW_CENTRE[ref]
-            t.SetPosition(V(cx, cy + 3.0))
+            t.SetPosition(V(SW_X[ref], BOARD_TOP + 8.0))
+            fp.Value().SetVisible(False)
+        if ref == "SW3":
+            t.SetPosition(V(DIP_LEGEND_X, 32.6))
+            t.SetTextAngleDegrees(0)
             fp.Value().SetVisible(False)
 
     # outline + holes
@@ -439,8 +544,8 @@ def main():
                       [pcbnew.B_Cu], no_tracks=True, no_pour=False, name=f"tmp_m1_gnd_b_{k}")
     # LED cathodes -> SW1 GND pad (track added by finish_pcb.py)
     gy = LED_Y - 1.05
-    add_rule_area(board, [(LED_X[0] - 0.6, gy - 0.5), (SW_CENTRE["SW1"][0] - 2.5, gy - 0.5),
-                          (SW_CENTRE["SW1"][0] - 2.5, gy + 0.5), (LED_X[0] - 0.6, gy + 0.5)],
+    add_rule_area(board, [(LED_X[0] - 0.6, gy - 0.5), (SW_GND_X + 0.5, gy - 0.5),
+                          (SW_GND_X + 0.5, gy + 0.5), (LED_X[0] - 0.6, gy + 0.5)],
                   [pcbnew.F_Cu], no_tracks=True, no_pour=False, name="tmp_led_gnd")
     for pin in (41, 43):
         x = EDGE_PIN1_X - ((pin - 1) // 2) * 2.54
@@ -497,17 +602,20 @@ def main():
     add_rule_area(board, TONGUE, [pcbnew.F_Cu, pcbnew.B_Cu], name="gold_fingers")
 
     # silkscreen
-    for (cx, cy), label in zip(SW_CENTRE.values(), ("SHOT", "REC")):
-        add_text(board, label, cx, cy + 9.0, 1.2, bold=True)
+    for x, label in zip(SW_X.values(), ("SHOT", "REC")):
+        add_text(board, label, x, BOARD_TOP + 10.0, 1.2, bold=True)
+    # DIP legend below the switch (the part has 1 2 3 on its body)
+    for k, label in enumerate(("VDP SEL", "1: 9968", "2: 9990", "3: 98h")):
+        add_text(board, label, DIP_LEGEND_X, 27.4 + 1.2 * k, 0.8)
     for x, label in zip(LED_X, ("STAT", "REC", "SD")):
         add_text(board, label, x, 30.0, 0.8, angle=90)
     for x, label in zip(VDP_LED_X, ("MSX", "9968", "9990")):
         add_text(board, label, x, 30.0, 0.8, angle=90)
     add_text(board, "VDP", VDP_LED_X[1], 33.6, 0.9, bold=True)
     add_text(board, "microSD (back)", PLACE["J2"][0], 37.2, 0.8, layer=pcbnew.B_SilkS)
-    add_text(board, "AUDIO IN", PLACE["J3"][0], 33.6, 0.9, bold=True)
+    add_text(board, "AUDIO IN", 113.9, 31.0, 0.9, bold=True)
     add_text(board, "MSX VDP CAPTURE", 110.5, 59.0, 1.2, bold=True)
-    add_text(board, "RP2350B (Core2350B) rev 0.3", 110.5, 61.1, 0.8)
+    add_text(board, "RP2350B (Core2350B) rev 0.4", 110.5, 61.1, 0.8)
     add_text(board, "hoony9845@gmail.com", 110.5, 62.9, 0.8)
     add_text(board, "Waveshare Core2350B (on pin headers)", 50.0, 50.2, 0.9)
     add_text(board, "LABEL SIDE / PINS 2-50", 75.2, 72.0, 0.9)
@@ -518,7 +626,7 @@ def main():
 
     # report key positions to sanity-check rotations
     for ref, pin in (("M1", "1"), ("M1", "17"), ("M1", "33"), ("M1", "49"),
-                     ("J2", "1"), ("J2", "9"), ("U1", "1"), ("SW1", "1"), ("J1", "1"), ("J1", "50")):
+                     ("J2", "1"), ("J2", "9"), ("U1", "1"), ("SW1", "1"), ("SW3", "1"), ("J1", "1"), ("J1", "50")):
         pad = next(p for p in fps[ref].Pads() if p.GetNumber() == pin)
         print(f"{ref}.{pin}: ({pcbnew.ToMM(pad.GetPosition().x):.2f}, "
               f"{pcbnew.ToMM(pad.GetPosition().y):.2f}) {pad.GetNetname()}")

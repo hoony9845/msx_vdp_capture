@@ -37,7 +37,7 @@
 #define PIN_ADC_DOUT 28
 
 /* ---- user interface ---- */
-#define PIN_BTN_SHOT 37     /* 12mm tact switch to GND */
+#define PIN_BTN_SHOT 37     /* right-angle tact switch (top edge) to GND */
 #define PIN_BTN_REC  38
 #define PIN_LED_STAT 40     /* green  */
 #define PIN_LED_REC  41     /* red    */
@@ -48,6 +48,11 @@
 #define PIN_LED_MSX  45
 #define PIN_LED_V9968 46
 #define PIN_LED_V9990 44
+/* VDP select DIP switch SW3 (top left, piano type, to GND, ON = low):
+ * 1 = V9968, 2 = V9990, 3 = 98h (V9968 at the MSX VDP's ports) */
+#define PIN_DIP_V9968 43
+#define PIN_DIP_V9990 31
+#define PIN_DIP_98H   30
 
 /* ---- PSRAM on the module (Core2350B B1/B2) ---- */
 #if defined(WAVESHARE_CORE2350B)

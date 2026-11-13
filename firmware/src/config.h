@@ -9,8 +9,8 @@
 #include <stdint.h>
 
 typedef struct {
-    int      chip;              /* chip=msx     msx | v9968 | v9990 (snoop_chip_t) */
-    int      chip_port;         /* chip_port=auto  external chip's base port, -1 = auto */
+    int      chip_port;         /* chip_port=auto  external chip's base port, -1 = auto
+                                   (the chip itself comes from the DIP switch) */
     uint8_t  vdp_port;          /* port=98      MSX VDP base port (hex) */
     int      vdp_type;          /* vdp=auto     auto | tms9918 */
     int      palette;           /* palette=auto auto | msx2 | tms */
@@ -29,7 +29,7 @@ extern config_t config;
 void config_defaults(config_t *c);
 /* Loads (or creates) the file; FatFs must be mounted. */
 void config_load(const char *path);
-/* Base port of the chip to follow */
-uint8_t config_chip_port(const config_t *c);
+/* Base port of an external chip (V9968 / V9990) */
+uint8_t config_chip_port(const config_t *c, int chip);
 
 #endif

@@ -24,3 +24,8 @@ grep -E "^\*\* Found" $REP/drc.rpt
 (cd gen && PYTHONPATH= python3 export_hole_check.py ../$P ../$FAB/${P}_hole_check.pdf)
 # copy compensated for a printer that shrinks to 96% (see gen/scale_pdf.sh)
 sh gen/scale_pdf.sh $FAB/${P}_hole_check.pdf $FAB/${P}_hole_check_print96.pdf 96 >/dev/null
+# 1:1 placement drawings (A4) for printing: front, and back seen from the back
+kicad-cli pcb export pdf --layers F.Fab,F.SilkS,F.Mask,Edge.Cuts --include-border-title --black-and-white \
+    -o $FAB/${P}_placement_front.pdf $P/$P.kicad_pcb >/dev/null
+kicad-cli pcb export pdf --layers B.Fab,B.SilkS,B.Mask,Edge.Cuts --include-border-title --black-and-white --mirror \
+    -o $FAB/${P}_placement_back.pdf $P/$P.kicad_pcb >/dev/null

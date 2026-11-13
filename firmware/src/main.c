@@ -1,8 +1,8 @@
 /*
  * MSX VDP capture cartridge (RP2350B, Waveshare Core2350B B1/B2).
  *
- * The MSX's own VDP (or an external V9968 / V9990 cartridge, chip= in
- * CAPTURE.INI) is rebuilt from the I/O cycles on the cartridge slot, every
+ * The MSX's own VDP (or an external V9968 / V9990 cartridge, chosen with
+ * the DIP switch) is rebuilt from the I/O cycles on the cartridge slot, every
  * display line is rendered with the registers it had on screen, and the
  * pictures go to the SD card as PNG screenshots or AVI (RLE8) videos.
  *
@@ -83,11 +83,34 @@ static uint32_t __not_in_flash_func(audio_now)(void *ctx) {
     return audio_count();
 }
 
-/* Follows the chip of the settings (after the card is mounted). The MSX
- * VDP is followed from power-on; an external chip's state starts when
- * this runs (the BIOS does not touch it, software that uses it loads
- * later). A V9968 at the MSX VDP's own ports (MSX2++ built-in, or the
- * cartridge set to 98h) is the MSX's VDP: it takes over the state. */
+static uint8_t followed_port;       /* base port of the chip followed */
+static int followed_ctrl;
+
+/* The chip the DIP switch asks for (ui.h), and its base port. */
+static snoop_chip_t wanted_chip(uint8_t *port) {
+    unsigned d = ui_dip();
+    if (d & DIP_V9990) {
+        *port = config_chip_port(&config, SNOOP_CHIP_V9990);
+        return SNOOP_CHIP_V9990;
+    }
+    if (d & DIP_98H) {
+        *port = config.vdp_port;
+        return SNOOP_CHIP_V9968;
+    }
+    if (d & DIP_V9968) {
+        *port = config_chip_port(&config, SNOOP_CHIP_V9968);
+        return SNOOP_CHIP_V9968;
+    }
+    *port = config.vdp_port;
+    return SNOOP_CHIP_MSX;
+}
+
+/* Follows the chip of the DIP switch. The setting at power-on applies
+ * right away; a change later waits until nothing is being saved. An
+ * external chip's state starts when this runs (the BIOS does not touch
+ * it, software that uses it loads later). A V9968 at the MSX VDP's own
+ * ports (MSX2++ built-in, or the cartridge set to 98h) is the MSX's VDP:
+ * it takes over the state. */
 static void select_chip(snoop_chip_t chip, uint8_t port) {
     uint8_t *vram = storage_layout(chip), *prev;
     geo3d_t *geo = NULL;
@@ -111,6 +134,7 @@ static void select_chip(snoop_chip_t chip, uint8_t port) {
     capture_set_chip(&cap, &snoop, vram, prev);
     line_queue.tail = line_queue.head;              /* lines of the old chip */
     irq_set_enabled(SIO_IRQ_FIFO, true);
+    followed_port = port;
     printf("following the %s at %02Xh%s\n", snoop_chip_name(chip), port, keep ? " (state kept)" : "");
 }
 
@@ -164,6 +188,8 @@ int main(void) {
     capture_init(&cap, pool, NULL, &enc, pool + POOL_PREV_MSX);
     bus_config_t bc = { config.vdp_port, config.ctrl_port, SNOOP_VDP_AUTO, SNOOP_PAL_AUTO };
     bus_init(&bc, pool);
+    followed_port = config.vdp_port;
+    followed_ctrl = config.ctrl_port;
     multicore_launch_core1(bus_core1_main);
 
     irq_set_exclusive_handler(SIO_IRQ_FIFO, line_irq);
@@ -191,8 +217,15 @@ int main(void) {
         default: break;
         }
         storage_poll();
-        if (storage_mounted() && config.chip != (int)snoop.chip && storage_idle())
-            select_chip((snoop_chip_t)config.chip, config_chip_port(&config));
+        uint8_t port;
+        snoop_chip_t chip = wanted_chip(&port);
+        if (chip != snoop.chip || (chip != SNOOP_CHIP_MSX && port != followed_port)) {
+            if (storage_idle()) select_chip(chip, port);
+        } else if (port != followed_port || config.ctrl_port != followed_ctrl) {
+            bus_set_ports(port, config.ctrl_port);      /* CAPTURE.INI read: state kept */
+            followed_port = port;
+            followed_ctrl = config.ctrl_port;
+        }
         usb_commands();
 
         if (!sd_present()) ui_set_status(STAT_NO_CARD);

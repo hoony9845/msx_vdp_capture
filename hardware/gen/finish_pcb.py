@@ -40,12 +40,13 @@ for p in j1.Pads():
         top = pcbnew.ToMM(p.GetPosition().y) - 3.5
         helpers.add_track(board, (x, top), (x, 70.0), gnd_net, 0.6, pcbnew.B_Cu)
 
-# LED cathodes (top edge) chained to SW1's upper GND pad (reserved by gen_pcb.py)
+# LED cathodes (top edge) chained to SW1's GND pad (reserved by gen_pcb.py)
 fps = {fp.GetReference(): fp for fp in board.GetFootprints()}
 chain = [next(p for p in fps[r].Pads() if p.GetNetname() == "GND") for r in ("D2", "D3", "D4")]
 sw_gnd = min((p for p in fps["SW1"].Pads() if p.GetNetname() == "GND"), key=lambda p: p.GetPosition().y)
 pts = [(pcbnew.ToMM(p.GetPosition().x), pcbnew.ToMM(p.GetPosition().y)) for p in chain]
 pts.append((pcbnew.ToMM(sw_gnd.GetPosition().x), pts[-1][1]))
+pts.append((pcbnew.ToMM(sw_gnd.GetPosition().x), pcbnew.ToMM(sw_gnd.GetPosition().y)))
 for a, b in zip(pts, pts[1:]):
     helpers.add_track(board, a, b, gnd_net, 0.4)
 
@@ -75,6 +76,32 @@ for pad, mid, end in helpers.module_inner_gnd_paths(board):
 for z in list(board.Zones()):
     if not z.GetIsRuleArea():
         board.Remove(z)
+
+# No pour in a 1.1mm strip above the finger tongue (both sides): the tracks
+# entering the fingers and their vias leave thin pour slivers there, joined
+# by necks below the minimum connection width. The GND finger stubs (pins
+# 41/43, ending at y 70.0) keep a gap in the strip. Pour only: routing done.
+_tl, _tr = 42.812, 107.597                    # tongue sides (gen_pcb.py TONGUE_LEFT/RIGHT)
+_gx = sorted(pcbnew.ToMM(p.GetPosition().x) for p in j1.Pads() if p.GetNetname() == "GND")
+_xs = [_tl] + [x for g in _gx for x in (g - 1.0, g + 1.0)] + [_tr]
+for _a, _b in zip(_xs[0::2], _xs[1::2]):
+    _z = pcbnew.ZONE(board)
+    _z.SetIsRuleArea(True)
+    _z.SetDoNotAllowCopperPour(True)
+    _z.SetDoNotAllowVias(False)
+    _z.SetDoNotAllowTracks(False)
+    _z.SetDoNotAllowPads(False)
+    _z.SetDoNotAllowFootprints(False)
+    _ls = pcbnew.LSET()
+    _ls.AddLayer(pcbnew.F_Cu)
+    _ls.AddLayer(pcbnew.B_Cu)
+    _z.SetLayerSet(_ls)
+    _z.SetZoneName("tongue_top_no_pour")
+    _o = _z.Outline()
+    _o.NewOutline()
+    for _x, _y in ((_a, 69.8), (_b, 69.8), (_b, 71.0), (_a, 71.0)):
+        _o.Append(MM(_x), MM(_y))
+    board.Add(_z)
 
 bbox = board.GetBoardEdgesBoundingBox()
 x0, y0 = bbox.GetX() - MM(1), bbox.GetY() - MM(1)

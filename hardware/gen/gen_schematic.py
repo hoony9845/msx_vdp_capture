@@ -126,6 +126,7 @@ for i, ref in enumerate(["R12", "R13", "R14"]):          # VDP LEDs, left of the
     PLACE[f"D{5 + i}"] = (215.9 + i * 25.4, 200.66)
 PLACE["SW1"] = (330.2, 226.06)
 PLACE["SW2"] = (360.68, 226.06)
+PLACE["SW3"] = (396.24, 190.5)
 for i, ref in enumerate(["C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8"]):
     PLACE[ref] = (30.48 + i * 15.24, 248.92)
 # audio input (bottom middle of the sheet)
@@ -299,7 +300,8 @@ text("CLOCK (3.58MHz) the line timing. U3 channel 8 is unused (input tied low)."
 text("micro SD in SPI mode (SPI0), own 3.3V regulator U4", 320.04, 45.72, 1.5)
 text("Status LEDs: STAT (green), REC (red), SD (yellow)", 309.88, 167.64, 1.5)
 text("VDP LEDs (blue): MSX, V9968, V9990 - the VDP being captured", 215.9, 160.02, 1.5)
-text("12mm tact switches: SHOT (screenshot), REC (start/stop recording)", 309.88, 215.9, 1.5)
+text("Right-angle tact switches: SHOT (screenshot), REC (start/stop recording)", 309.88, 215.9, 1.5)
+text("SW3 VDP select (ON = low): 1 V9968, 2 V9990, 3 V9968 at 98h", 368.3, 172.72, 1.5)
 text("Decoupling: 100n per IC, 10u bulk on +5V, +3V3, VBUS and +3V3_SD", 20.32, 236.22, 1.5)
 text("Audio in: PCM1808 master 256 fs, SCKI = clk_sys/20 = 12MHz (GP24 GPOUT2) -> fs 46.875kHz, I2S to GP26-28",
      160.02, 215.9, 1.5)

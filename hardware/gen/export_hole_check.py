@@ -139,7 +139,7 @@ text("(0,0)", ox - 1.0, oy - 2.0, 1.2)
 
 # ---- hole table -----------------------------------------------------------
 tx, ty = ox, oy + bh + 30          # below the rulers, well inside the printable area
-text("MSX VDP capture cartridge rev 0.3 - hole check (1:1, front / component side view)", tx, ty, 1.8)
+text("MSX VDP capture cartridge rev 0.4 - hole check (1:1, front / component side view)", tx, ty, 1.8)
 ty += 4
 text(f"Board {bw:.2f} x {bh:.2f} mm, origin = top-left corner, X right, Y down", tx, ty, 1.4)
 ty += 6
@@ -159,8 +159,11 @@ for h in holes:
     if h[0].startswith("H"):
         row(*h)
 for h in holes:
-    if h[0].startswith("SW"):
-        row(h[0], h[1], h[2], h[3], "12mm tact switch, " + h[4])
+    if h[0].startswith("SW3"):
+        row(h[0], h[1], h[2], h[3], "VDP DIP switch (left edge), " + h[4])
+    elif h[0].startswith("SW"):
+        part = "bracket" if h[3] > 1.2 else "terminal"
+        row(h[0], h[1], h[2], h[3], f"right-angle tact switch {part}, " + h[4])
 for pin, name in MODULE_PINS.items():
     h = pico[f"M1.{pin}"]
     row(h[0], h[1], h[2], h[3], f"module {name}, " + h[4])

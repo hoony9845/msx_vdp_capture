@@ -129,6 +129,7 @@ GPIO_NETS = {
     37: "BTN_SHOT", 38: "BTN_REC",
     40: "LED_STAT", 41: "LED_REC", 42: "LED_SD",
     45: "LED_MSX", 46: "LED_V9968", 44: "LED_V9990",      # module's top-left corner
+    43: "DIP_V9968", 31: "DIP_V9990", 30: "DIP_98H",      # VDP select DIP switch
     24: "ADC_SCKI_MCU", 26: "ADC_BCK", 27: "ADC_LRCK", 28: "ADC_DOUT",
 }
 
@@ -220,11 +221,21 @@ for k, name in enumerate(["MSX", "V9968", "V9990"]):
     comp(f"D{5 + k}", "Device:LED", "blue", FP_LED, "KT-0805B",
          {"2": f"LED_{name}_A", "1": "GND"}, description=f"VDP LED: {name} (blue)")
 
-# Buttons: 12mm tact switches to GND (internal pull-ups, debounced in firmware)
-comp("SW1", "Switch:SW_Push", "SHOT", "Button_Switch_THT:SW_PUSH-12mm", "TS-1212 (12x12mm)",
-     {"1": "BTN_SHOT", "2": "GND"}, description="Screenshot button")
-comp("SW2", "Switch:SW_Push", "REC", "Button_Switch_THT:SW_PUSH-12mm", "TS-1212 (12x12mm)",
-     {"1": "BTN_REC", "2": "GND"}, description="Record start/stop button")
+# Buttons: right-angle tact switches at the top edge, pressed from above
+# (a cartridge in the slot in front would cover switches on the board face).
+# To GND, internal pull-ups, debounced in firmware.
+FP_TACT = f"{LIB}:SW_Tactile_Angled_KLT-1105V"
+comp("SW1", "Switch:SW_Push", "SHOT", FP_TACT, "KLT-1105VE",
+     {"1": "BTN_SHOT", "2": "GND"}, description="Screenshot button (right-angle tact switch)")
+comp("SW2", "Switch:SW_Push", "REC", FP_TACT, "KLT-1105VE",
+     {"1": "BTN_REC", "2": "GND"}, description="Record start/stop button (right-angle tact switch)")
+
+# SW3: VDP select, 3-position piano DIP switch at the top of the left edge
+# (keys out of the side). Switch k = pins k / 7-k; pins 1-3 (edge row) GND, 4-6 the GPIOs
+# (internal pull-ups, ON = low). 1 = V9968, 2 = V9990, 3 = V9968 at 98h.
+comp("SW3", "Switch:SW_DIP_x03", "VDP", f"{LIB}:SW_DIP_x03_Piano_NPH", "KSP03H (OTAX) / NPH03GR",
+     {"1": "GND", "2": "GND", "3": "GND", "6": "DIP_V9968", "5": "DIP_V9990", "4": "DIP_98H"},
+     description="VDP select: 1 = V9968, 2 = V9990, 3 = V9968 at 98h (piano DIP switch)")
 
 # Audio input: MSX audio out -> J3 (3.5mm stereo THT jack, tip = L, ring = R,
 # sleeve = GND) -> 1u coupling -> U5 PCM1808 (inputs

@@ -1,14 +1,14 @@
 # MSX VDP 캡쳐 카트리지 (RP2350B)
 
 MSX1 / MSX2 / MSX2+ / turbo R의 **실행 중인 화면을 PNG 스크린샷이나 AVI 동영상(소리 포함)으로 SD 카드에 저장**하는 카트리지.
-버튼 두 개(SHOT, REC)와 상태 LED 세 개, 오디오 입력 단자가 있다.
+버튼 두 개(SHOT, REC)와 상태 LED는 위쪽 가장자리, VDP 선택 DIP 스위치는 왼쪽 옆면, 오디오 입력 단자는 오른쪽 옆면에 있다.
 
 MSX 슬롯에는 영상 신호가 없다. 그래서 이 카트리지는 CPU가 VDP 포트(98h–9Bh)에 보내는 I/O를 **엿들어서**
 RP2350 안에 MSX의 VDP(V9958 호환, V9938/TMS9918 포함)를 똑같이 다시 만들고, 각 줄을 그 줄이 화면에 나갈 때의 레지스터로 그린다.
 버스에는 아무것도 내보내지 않는다. 자세한 원리는 [docs/hardware.md](docs/hardware.md).
 
 **외장 VDP**도 같은 방법으로 캡쳐한다: **V9968 + geo3d**(HRA!의 V9968 카트리지, 88h–8Fh)와 **V9990**(GFX9000/PowerGraph, 60h–6Fh).
-설정 파일의 `chip=`으로 한 칩을 고른다. 자세한 내용은 [docs/external_vdp.md](docs/external_vdp.md).
+카트리지 왼쪽 옆면의 **VDP 선택 DIP 스위치**로 한 칩을 고른다. 자세한 내용은 [docs/external_vdp.md](docs/external_vdp.md).
 
 - 보드: **Waveshare Core2350B B1/B2** (RP2350B, PSRAM 필요). 참조 설계: msx_v9990 `fab_core2350b`
 - 카트리지 PCB (KiCad 8, JLCPCB 주문용 거버 포함): [hardware/](hardware/README.md)
@@ -19,6 +19,8 @@ RP2350 안에 MSX의 VDP(V9958 호환, V9938/TMS9918 포함)를 똑같이 다시
 
 1. MSX 전원을 끈 상태에서 카트리지를 꽂는다. micro SD 카드(FAT32 또는 exFAT)를 넣는다.
    소리도 녹음하려면 MSX의 오디오 출력을 카트리지의 **AUDIO IN**(3.5mm)에 케이블로 연결한다.
+   캡쳐할 VDP는 **DIP 스위치(VDP SEL)**로 고른다: 모두 OFF = 본체 VDP, 1 = V9968, 2 = V9990, 3 = 98h의 V9968(MSX2++ 내장).
+   파란 LED(MSX / 9968 / 9990)가 지금 따라가는 칩을 보여 준다.
 2. 전원을 켠다. STAT LED(녹색)가 켜지면 준비 완료.
 3. **SHOT** 버튼: 다음 프레임을 `MSXCAP/SHOTnnnn.PNG`로 저장 (저장되면 STAT LED가 잠깐 깜빡임)
 4. **REC** 버튼: 녹화 시작/정지 → `MSXCAP/VIDnnnn.AVI` (녹화 중 REC LED 켜짐, 1GB마다 다음 파일로 이어짐)
@@ -27,8 +29,7 @@ RP2350 안에 MSX의 VDP(V9958 호환, V9938/TMS9918 포함)를 똑같이 다시
 
 | 키 | 기본값 | 설명 |
 |---|---|---|
-| `chip` | `msx` | 캡쳐할 VDP: `msx` (본체) / `v9968` (V9968 카트리지) / `v9990` (GFX9000 등). [docs/external_vdp.md](docs/external_vdp.md) |
-| `chip_port` | `auto` | 외장 칩의 포트 (16진수). `auto` = 88 (V9968) / 60 (V9990). 본체에 내장된 V9968(MSX2++)이나 98h로 설정한 V9968 카트리지는 `98` |
+| `chip_port` | `auto` | DIP 1(V9968) / 2(V9990)로 고른 외장 칩의 포트 (16진수). `auto` = 88 (V9968) / 60 (V9990). 98h의 V9968은 DIP 3. 캡쳐할 칩 자체는 DIP 스위치로 고른다 ([docs/external_vdp.md](docs/external_vdp.md)). 예전 `chip=` 줄은 무시된다 |
 | `port` | `98` | 본체 VDP 포트 (16진수) |
 | `vdp` | `auto` | `auto` (V9938/V9958, 대부분의 MSX1 소프트웨어도 맞음) / `tms9918` (레지스터 번호 3비트) |
 | `palette` | `auto` | `auto`: 소프트웨어가 팔레트를 쓰기 전까지 TMS9918 색 (MSX1), 이후 팔레트 / `msx2` / `tms` |
