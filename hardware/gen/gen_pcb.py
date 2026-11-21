@@ -47,12 +47,17 @@ def _corner(cx, cy, a0, a1, r=1.0, n=6):
              round(cy + r * math.sin(math.radians(a0 + (a1 - a0) * i / n)), 4)) for i in range(n + 1)]
 
 
-BOARD_TOP = 16.038          # rev 0.4: 2mm higher than the Overrich-case outline (18.038)
+BOARD_TOP = 17.038          # rev 0.4: top edge 1mm lower than before (the SD tab keeps its place)
 BOARD_LEFT, BOARD_RIGHT = 19.602, 120.692
 TONGUE_TOP = 70.918
 TONGUE_LEFT, TONGUE_RIGHT = 42.812, 107.597
+# micro SD sits above the top edge: a minimal tab of board (just the socket width)
+# sticks out 2mm above the edge to carry it
+SD_TAB_X0, SD_TAB_X1, SD_TAB_UP = 62.9, 79.1, 2.0
 OUTLINE = (
-    [(BOARD_LEFT, BOARD_TOP), (BOARD_RIGHT, BOARD_TOP), (BOARD_RIGHT, TONGUE_TOP), (TONGUE_RIGHT, TONGUE_TOP)]
+    [(BOARD_LEFT, BOARD_TOP), (SD_TAB_X0, BOARD_TOP), (SD_TAB_X0, BOARD_TOP - SD_TAB_UP),
+     (SD_TAB_X1, BOARD_TOP - SD_TAB_UP), (SD_TAB_X1, BOARD_TOP),
+     (BOARD_RIGHT, BOARD_TOP), (BOARD_RIGHT, TONGUE_TOP), (TONGUE_RIGHT, TONGUE_TOP)]
     + _corner(TONGUE_RIGHT - 1.0, BOARD_BOTTOM - 1.0, 0, 90)     # tongue bottom-right, R1
     + _corner(TONGUE_LEFT + 1.0, BOARD_BOTTOM - 1.0, 90, 180)    # tongue bottom-left, R1
     + [(TONGUE_LEFT, TONGUE_TOP), (30.112, TONGUE_TOP), (30.112, 59.567), (BOARD_LEFT, 59.567)]
@@ -254,7 +259,7 @@ SW_GND_X = SW_X["SW1"] - 2.25                             # SW1 pin 2
 # VDP select DIP switch at the top of the LEFT edge, rotated so the keys
 # stick out of the side (body 0.4mm in, so the key-row pads stay 0.5mm off
 # the edge). Rotated 90: switch 1 at the bottom, 3 at the top.
-DIP_Y, DIP_INSET = 21.6, 0.4
+DIP_Y, DIP_INSET = 22.6, 0.4
 DIP_LEGEND_X = 24.7
 # LEDs: cathodes towards the top edge, chained to SW1's GND pad by one track
 # (finish_pcb.py); a routing channel stays free next to the module
@@ -275,7 +280,7 @@ PLACE = {
     "C5": (35.0, 43.62, 180),        # +3V3 bulk, fed by a fixed track from the 3V3 pin
     # micro SD on the BACK, behind the LEDs, roughly in the middle of the
     # board width; card slot at the top edge, shield tabs 0.3mm from it
-    "J2": (71.0, 24.8, 180),         # rev 0.4: 2mm up with the top edge
+    "J2": (71.0, 23.8, 180),         # rev 0.4: 2mm up with the top edge, +1mm more (on a board tab)
     "U4": (84.0, 41.0, 0),           # SD 3.3V regulator
     "C6": (87.6, 41.0, 90),          # its input (VBUS)
     "C7": (84.0, 45.0, 0),           # its output
@@ -287,7 +292,7 @@ BACK = {"J2"}                        # parts mounted on the back side
 PLACE.update({
     # SJ1-3523N (THT), rotated 90 so the snout points right: plug from the
     # side, snout 0.5mm over the right edge, near the top
-    "J3": (BOARD_RIGHT - 5.8, 23.2, 90),
+    "J3": (BOARD_RIGHT - 5.8, 24.2, 90),
     "C11": (115.3, 36.0, 270),       # L coupling (jack tip), jack side up
     "C12": (117.5, 36.0, 270),       # R coupling (jack ring)
     "U5": (111.0, 43.0, 0),          # PCM1808, VINL/VINR at the top right
@@ -512,7 +517,7 @@ def main():
             t.SetPosition(V(SW_X[ref], BOARD_TOP + 8.0))
             fp.Value().SetVisible(False)
         if ref == "SW3":
-            t.SetPosition(V(DIP_LEGEND_X, 32.6))
+            t.SetPosition(V(DIP_LEGEND_X, 33.6))
             t.SetTextAngleDegrees(0)
             fp.Value().SetVisible(False)
 
@@ -606,16 +611,16 @@ def main():
         add_text(board, label, x, BOARD_TOP + 10.0, 1.2, bold=True)
     # DIP legend below the switch (the part has 1 2 3 on its body)
     for k, label in enumerate(("VDP SEL", "1: 9968", "2: 9990", "3: 98h")):
-        add_text(board, label, DIP_LEGEND_X, 27.4 + 1.2 * k, 0.8)
+        add_text(board, label, DIP_LEGEND_X, 28.4 + 1.2 * k, 0.8)
     for x, label in zip(LED_X, ("STAT", "REC", "SD")):
         add_text(board, label, x, 30.0, 0.8, angle=90)
     for x, label in zip(VDP_LED_X, ("MSX", "9968", "9990")):
         add_text(board, label, x, 30.0, 0.8, angle=90)
     add_text(board, "VDP", VDP_LED_X[1], 33.6, 0.9, bold=True)
     add_text(board, "microSD (back)", PLACE["J2"][0], 37.2, 0.8, layer=pcbnew.B_SilkS)
-    add_text(board, "AUDIO IN", 113.9, 31.0, 0.9, bold=True)
+    add_text(board, "AUDIO IN", 113.9, 32.0, 0.9, bold=True)
     add_text(board, "MSX VDP CAPTURE", 110.5, 59.0, 1.2, bold=True)
-    add_text(board, "RP2350B (Core2350B) rev 0.4", 110.5, 61.1, 0.8)
+    add_text(board, "RP2350B (Core2350B) rev 0.5", 110.5, 61.1, 0.8)
     add_text(board, "hoony9845@gmail.com", 110.5, 62.9, 0.8)
     add_text(board, "Waveshare Core2350B (on pin headers)", 50.0, 50.2, 0.9)
     add_text(board, "LABEL SIDE / PINS 2-50", 75.2, 72.0, 0.9)
