@@ -72,6 +72,10 @@ static void __not_in_flash_func(line_irq)(void) {
     audio_poll();                       /* before the frames read the count */
     line_queue_t *q = &line_queue;
     while (q->tail != q->head) {
+        /* a recording's lines keep this loop busy for far longer than the
+         * ADC's DMA ring holds (1024 samples, 22 ms): empty it on the way,
+         * before each line (a frame start reads the count) */
+        audio_poll();
         capture_line(&cap, &q->q[q->tail & (LINE_QUEUE_SIZE - 1u)]);
         __dmb();
         q->tail++;
