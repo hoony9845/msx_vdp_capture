@@ -113,7 +113,8 @@ static void on_line(void *ctx, snoop_t *s, unsigned line) {
         }
         for (unsigned y = 0; y < last_h; y++) {
             unsigned step;
-            const uint16_t *row = capture_shot_row(&cap, y, &step);
+            static uint16_t tmp[CAPTURE_SHOT_W];
+            const uint16_t *row = capture_shot_row(&cap, y, &step, tmp);
             for (unsigned x = 0; x < last_w; x++) last_frame[y * last_w + x] = row[x * step];
         }
         /* shots waiting for frames after their position */

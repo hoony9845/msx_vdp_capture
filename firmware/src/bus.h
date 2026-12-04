@@ -9,7 +9,7 @@
 #include <stdint.h>
 #include "snoop.h"
 
-#define LINE_QUEUE_SIZE 64u          /* power of two */
+#define LINE_QUEUE_SIZE 256u         /* power of two */
 
 typedef struct {
     snoop_line_t q[LINE_QUEUE_SIZE];

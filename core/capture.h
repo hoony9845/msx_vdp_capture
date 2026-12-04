@@ -64,6 +64,7 @@ typedef struct {
     uint16_t *shot_buf;
     unsigned shot_h;                 /* lines captured */
     bool     shot_hires;             /* some line had 512 dots */
+    bool     shot_wide[CAPTURE_SHOT_H]; /* MSX: line y has 512 dots (else 256) */
     unsigned shot_w;                 /* V9990: width of this screenshot */
 
     /* video */
@@ -105,14 +106,17 @@ static inline bool capture_shot_request(capture_t *c) {
 static inline unsigned capture_shot_width(const capture_t *c) {
     return c->chip == SNOOP_CHIP_V9990 ? c->shot_w : c->shot_hires ? 512 : 256;
 }
-/* Row y of the finished screenshot: dot x is row[x * *step] */
-static inline const uint16_t *capture_shot_row(const capture_t *c, unsigned y, unsigned *step) {
-    if (c->chip == SNOOP_CHIP_V9990) {
-        *step = 1;
-        return c->shot_buf + y * c->shot_w;
+/* Row y of the finished screenshot: dot x is row[x * *step]. `tmp`
+ * (CAPTURE_SHOT_W entries) takes a 256-dot line widened to 512. */
+static inline const uint16_t *capture_shot_row(const capture_t *c, unsigned y, unsigned *step, uint16_t *tmp) {
+    *step = 1;
+    if (c->chip == SNOOP_CHIP_V9990) return c->shot_buf + y * c->shot_w;
+    const uint16_t *r = c->shot_buf + y * CAPTURE_SHOT_W;
+    if (c->shot_hires && !c->shot_wide[y]) {
+        for (unsigned x = 0; x < 256; x++) tmp[2 * x] = tmp[2 * x + 1] = r[x];
+        return tmp;
     }
-    *step = c->shot_hires ? 1 : 2;
-    return c->shot_buf + y * CAPTURE_SHOT_W;
+    return r;
 }
 /* Video size for the picture now on screen and the setting `width` (0 =
  * auto: 256 or 512 for the MSX VDP; the V9990's width, halved above 512).

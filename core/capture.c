@@ -241,12 +241,13 @@ CAPTURE_HOT void capture_line(capture_t *c, const snoop_line_t *l) {
             uint16_t *src = c->row[k];
             unsigned m = k ? v9968_render_line_c15(v, y, src) : n;
             uint16_t *dst = c->shot_buf + y * CAPTURE_SHOT_W;
-            if (m == 512) {
-                memcpy(dst, src, 512 * 2);
-                c->shot_hires = true;
-            } else {
-                for (unsigned x = 0; x < 256; x++) dst[2 * x] = dst[2 * x + 1] = src[x];
-            }
+            /* PSRAM stores are slow (one bus transaction each): the line goes
+             * in as it is, in words; a 256-dot line is widened on read */
+            const uint32_t *s32 = (const uint32_t *)src;
+            uint32_t *d32 = (uint32_t *)dst;
+            for (unsigned x = 0; x < m / 2u; x++) d32[x] = s32[x];
+            c->shot_wide[y] = m == 512;
+            if (m == 512) c->shot_hires = true;
             if (y + 1 > c->shot_h) c->shot_h = y + 1;
         }
     }

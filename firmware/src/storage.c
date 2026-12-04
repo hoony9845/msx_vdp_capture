@@ -240,7 +240,8 @@ typedef struct { unsigned w, h, ysh, xsh; } shot_fmt_t;
 static void shot_row(void *ctx, unsigned y, uint8_t *rgb) {
     const shot_fmt_t *f = ctx;
     unsigned step;
-    const uint16_t *row = capture_shot_row(cap, y >> f->ysh, &step);
+    static uint16_t tmp[CAPTURE_SHOT_W];
+    const uint16_t *row = capture_shot_row(cap, y >> f->ysh, &step, tmp);
     for (unsigned x = 0; x < f->w; x++) {
         uint32_t c = videnc_c15_to_rgb(row[(x >> f->xsh) * step]);
         rgb[3 * x] = (uint8_t)(c >> 16);
