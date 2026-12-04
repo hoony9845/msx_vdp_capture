@@ -33,7 +33,7 @@ typedef struct {
     uint32_t max_audio_chunk;
     uint32_t pos;                        /* file size so far */
     uint32_t frames, idx_entries, max_chunk;
-    uint8_t  idx_buf[512];
+    uint8_t  idx_buf[4096];   /* few, large writes: a card stalls on small ones between the stream */
     unsigned idx_fill;
     uint32_t first_pal[256];             /* 0x00RRGGBB, for strf */
     bool     have_pal;

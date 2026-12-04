@@ -4,6 +4,7 @@
  * blocks moved by DMA so that the core0 interrupt (rendering) does not stall
  * the transfer.
  */
+#include <stdio.h>
 #include <string.h>
 #include "pico/stdlib.h"
 #include "hardware/dma.h"
@@ -14,7 +15,8 @@
 #define SD_INIT_HZ   400000u
 #define SD_FAST_HZ   24000000u
 #define CMD_TIMEOUT_US   200000u
-#define WRITE_TIMEOUT_US 500000u
+#define WRITE_TIMEOUT_US 2000000u
+#define READ_TIMEOUT_US  2000000u     /* a card can take long before the data token */
 
 static bool ready, block_addr;          /* block_addr: SDHC/SDXC */
 static uint32_t sectors;
@@ -98,10 +100,13 @@ static uint8_t command(uint8_t cmd, uint32_t arg) {
     return r;
 }
 
+static uint8_t rd_token;                /* last data token (debug) */
+
 static bool read_data(uint8_t *buf, uint32_t n) {
-    absolute_time_t end = make_timeout_time_us(CMD_TIMEOUT_US);
+    absolute_time_t end = make_timeout_time_us(READ_TIMEOUT_US);
     uint8_t t;
     do t = xfer(0xFF); while (t == 0xFF && !time_reached(end));
+    rd_token = t;
     if (t != 0xFE) return false;
     dma_block(NULL, buf, n);
     xfer(0xFF);                         /* CRC */
@@ -109,14 +114,19 @@ static bool read_data(uint8_t *buf, uint32_t n) {
     return true;
 }
 
+static uint8_t wd_resp;                 /* last data response (debug) */
+static bool wd_busy;                    /* ... or the card stayed busy before the token */
+
 static bool write_data(const uint8_t *buf, uint8_t token) {
-    if (!wait_ready(WRITE_TIMEOUT_US)) return false;
+    wd_busy = false;
+    if (!wait_ready(WRITE_TIMEOUT_US)) { wd_busy = true; return false; }
     xfer(token);
     if (token == 0xFD) return true;     /* stop transmission */
     dma_block(buf, NULL, 512);
     xfer(0xFF);                         /* dummy CRC */
     xfer(0xFF);
-    return (xfer(0xFF) & 0x1F) == 0x05; /* data accepted */
+    wd_resp = xfer(0xFF);
+    return (wd_resp & 0x1F) == 0x05;    /* data accepted */
 }
 
 void sd_pins_init(void) {
@@ -188,22 +198,32 @@ int sd_init(void) {
 }
 
 int sd_read(uint8_t *buf, uint32_t sector, uint32_t count) {
-    if (!ready) return -1;
+    if (!ready) { printf("sd_read: card not ready\n"); return -1; }
     if (activity) activity();
     uint32_t addr = block_addr ? sector : sector * 512u;
+    uint32_t t0 = time_us_32();
+    uint32_t total = count, done = 0;
+    uint8_t r1 = 0;
     bool ok;
     if (count == 1) {
-        ok = command(17, addr) == 0 && read_data(buf, 512);
+        r1 = command(17, addr);
+        ok = r1 == 0 && read_data(buf, 512);
+        done = ok;
     } else {
-        ok = command(18, addr) == 0;
+        r1 = command(18, addr);
+        ok = r1 == 0;
         while (ok && count) {
             ok = read_data(buf, 512);
+            if (ok) done++;
             buf += 512;
             count--;
         }
         command(12, 0);
     }
     deselect();
+    uint32_t dt = time_us_32() - t0;
+    if (!ok) printf("sd_read failed: sector %lu, %lu of %lu sectors, R1 %02X, token %02X, %lu us\n",
+                    (unsigned long)sector, (unsigned long)done, (unsigned long)total, r1, rd_token, (unsigned long)dt);
     return ok ? 0 : -1;
 }
 
@@ -212,20 +232,34 @@ int sd_write(const uint8_t *buf, uint32_t sector, uint32_t count) {
     if (activity) activity();
     uint32_t addr = block_addr ? sector : sector * 512u;
     bool ok;
+    const char *why = "";
+    uint8_t r1 = 0;
+    uint32_t t0 = time_us_32();
+    uint32_t done = 0;
     if (count == 1) {
-        ok = command(24, addr) == 0 && write_data(buf, 0xFE);
+        r1 = command(24, addr);
+        ok = r1 == 0;
+        if (!ok) why = "CMD24";
+        else if (!(ok = write_data(buf, 0xFE))) why = wd_busy ? "busy before block" : "data response";
     } else {
         command(0x80 | 23, count);              /* pre-erase hint */
-        ok = command(25, addr) == 0;
+        r1 = command(25, addr);
+        ok = r1 == 0;
+        if (!ok) why = "CMD25";
         while (ok && count) {
             ok = write_data(buf, 0xFC);
+            if (!ok) why = wd_busy ? "busy before block" : "data response";
+            else done++;
             buf += 512;
             count--;
         }
-        if (!write_data(NULL, 0xFD)) ok = false;
+        if (!write_data(NULL, 0xFD)) { if (ok) why = "stop"; ok = false; }
     }
-    if (ok) ok = wait_ready(WRITE_TIMEOUT_US);
+    if (ok && !wait_ready(WRITE_TIMEOUT_US)) { ok = false; why = "busy"; }
     deselect();
+    uint32_t dt = time_us_32() - t0;
+    if (!ok) printf("sd_write failed: %s, sector %lu, R1 %02X, data resp %02X, %lu sectors done, %lu us\n", why,
+                    (unsigned long)sector, r1, wd_resp, (unsigned long)done, (unsigned long)dt);
     return ok ? 0 : -1;
 }
 

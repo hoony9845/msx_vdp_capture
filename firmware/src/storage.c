@@ -86,6 +86,7 @@ static int bf_flush(bfile_t *b) {
     UINT bw;
     FRESULT r = f_write(&b->f, b->buf, b->n, &bw);
     int err = (r != FR_OK || bw != b->n) ? -1 : 0;
+    if (err) printf("write error: FRESULT %d, %u of %u bytes\n", (int)r, (unsigned)bw, (unsigned)b->n);
     b->n = 0;
     return err;
 }
@@ -95,7 +96,9 @@ static int bf_write(void *h, const void *data, uint32_t len) {
     const uint8_t *p = data;
     if (!b->cap) {
         UINT bw;
-        return (f_write(&b->f, p, len, &bw) == FR_OK && bw == len) ? 0 : -1;
+        FRESULT r = f_write(&b->f, p, len, &bw);
+        if (r != FR_OK || bw != len) printf("write error (unbuffered): FRESULT %d, %u of %u bytes\n", (int)r, (unsigned)bw, (unsigned)len);
+        return (r == FR_OK && bw == len) ? 0 : -1;
     }
     while (len) {
         uint32_t n = b->cap - b->n < len ? b->cap - b->n : len;
