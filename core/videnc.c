@@ -67,7 +67,9 @@ static unsigned nearest(const videnc_t *e, uint16_t c) {
 
 static VIDENC_HOT uint8_t map_colour(videnc_t *e, uint16_t c) {
     c &= 0x7FFF;
-    if (!bit_test(e->seen, c)) {
+    /* the colours of a frame are counted only for the cube palette: they
+     * decide when it can be left (the adaptive one needs no count) */
+    if (e->cube && !bit_test(e->seen, c)) {
         bit_set(e->seen, c);
         e->distinct++;
     }
@@ -247,15 +249,20 @@ VIDENC_HOT void videnc_row(videnc_t *e, unsigned y, const uint16_t *c15, unsigne
     if (y >= e->h || y < e->next_row) return;
     fill_missing(e, y);
     unsigned w = e->w;
+    /* a run of one colour is mapped once */
+    uint32_t pc = 0x10000u;                  /* no colour */
+    uint8_t pi = 0;
+#define MAP_RUN(c) ((uint32_t)(c) == pc ? pi : (pc = (c), pi = map_colour(e, (uint16_t)pc)))
     if (n == w) {
-        for (unsigned x = 0; x < w; x++) e->cur[x] = map_colour(e, c15[x]);
+        for (unsigned x = 0; x < w; x++) e->cur[x] = MAP_RUN(c15[x]);
     } else if (n == 2 * w) {
-        for (unsigned x = 0; x < w; x++) e->cur[x] = map_colour(e, c15[2 * x]);
+        for (unsigned x = 0; x < w; x++) e->cur[x] = MAP_RUN(c15[2 * x]);
     } else if (2 * n == w) {
-        for (unsigned x = 0; x < n; x++) e->cur[2 * x] = e->cur[2 * x + 1] = map_colour(e, c15[x]);
+        for (unsigned x = 0; x < n; x++) e->cur[2 * x] = e->cur[2 * x + 1] = MAP_RUN(c15[x]);
     } else {
         for (unsigned x = 0; x < w; x++) e->cur[x] = map_colour(e, c15[(x * n) / w]);
     }
+#undef MAP_RUN
     e->next_row = y + 1;
     put_row(e, y);
 }

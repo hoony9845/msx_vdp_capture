@@ -228,23 +228,52 @@ static void render_bitmap(const line_t *l, unsigned n) {
         unsigned run = 256 - xx;
         if (run > n - i) run = n - i;
         switch (l->mode) {
-        case V9968_MODE_G4:
-            for (unsigned k = 0; k < run; k++, xx++) {
+        case V9968_MODE_G4: {
+            unsigned k = 0;
+            if ((xx & 1) && k < run) {                  /* odd first dot: low nibble */
+                uint8_t c = rd(l, row | (xx >> 1)) & 15;
+                bg_idx[i] = c; bg_zero[i] = c == 0;
+                k++; xx++;
+            }
+            for (; k + 1 < run; k += 2, xx += 2) {      /* a byte = two dots */
                 uint8_t b = rd(l, row | (xx >> 1));
-                uint8_t c = (xx & 1) ? (b & 15) : (b >> 4);
-                bg_idx[i + k] = c;
-                bg_zero[i + k] = c == 0;
+                uint8_t c0 = b >> 4, c1 = b & 15;
+                bg_idx[i + k] = c0;     bg_zero[i + k] = c0 == 0;
+                bg_idx[i + k + 1] = c1; bg_zero[i + k + 1] = c1 == 0;
+            }
+            if (k < run) {                              /* last even dot: high nibble */
+                uint8_t c = rd(l, row | (xx >> 1)) >> 4;
+                bg_idx[i + k] = c; bg_zero[i + k] = c == 0;
             }
             break;
-        case V9968_MODE_G5:
-            for (unsigned k = 0; k < run; k++, xx++) {
+        }
+        case V9968_MODE_G5: {
+            unsigned k = 0;
+            if ((xx & 1) && k < run) {
                 uint8_t b = rd(l, row | (xx >> 1));
-                uint8_t c0 = (xx & 1) ? ((b >> 2) & 3) : (b >> 6);
-                uint8_t c1 = (xx & 1) ? (b & 3) : ((b >> 4) & 3);
-                bg_idx[2 * (i + k)] = c0;     bg_zero[2 * (i + k)] = c0 == 0;
-                bg_idx[2 * (i + k) + 1] = c1; bg_zero[2 * (i + k) + 1] = c1 == 0;
+                uint8_t c0 = (b >> 2) & 3, c1 = b & 3;
+                bg_idx[2 * i] = c0;     bg_zero[2 * i] = c0 == 0;
+                bg_idx[2 * i + 1] = c1; bg_zero[2 * i + 1] = c1 == 0;
+                k++; xx++;
+            }
+            for (; k + 1 < run; k += 2, xx += 2) {
+                uint8_t b = rd(l, row | (xx >> 1));
+                unsigned d = 2 * (i + k);
+                uint8_t c0 = b >> 6, c1 = (b >> 4) & 3, c2 = (b >> 2) & 3, c3 = b & 3;
+                bg_idx[d] = c0;     bg_zero[d] = c0 == 0;
+                bg_idx[d + 1] = c1; bg_zero[d + 1] = c1 == 0;
+                bg_idx[d + 2] = c2; bg_zero[d + 2] = c2 == 0;
+                bg_idx[d + 3] = c3; bg_zero[d + 3] = c3 == 0;
+            }
+            if (k < run) {
+                uint8_t b = rd(l, row | (xx >> 1));
+                uint8_t c0 = b >> 6, c1 = (b >> 4) & 3;
+                unsigned d = 2 * (i + k);
+                bg_idx[d] = c0;     bg_zero[d] = c0 == 0;
+                bg_idx[d + 1] = c1; bg_zero[d + 1] = c1 == 0;
             }
             break;
+        }
         case V9968_MODE_G6:
             for (unsigned k = 0; k < run; k++, xx++) {
                 uint8_t b = rd(l, row | xx);
@@ -475,7 +504,16 @@ static void render_sprites(const line_t *l, bool *any) {
         bool first = (s == 0);
         bool cc0_before = cc0_found;
 
-        for (unsigned px = 0; px < 256; px++) {
+        /* dots outside the sprite change nothing, except that a later sprite
+         * without CC freezes (spr_fix) every dot already drawn once CC was seen */
+        unsigned lo = 0, hi = 256;
+        if (first || !cc0_before || cc) {
+            int a = x0 < 0 ? 0 : x0, b = x0 + (int)w;
+            if (b > 256) b = 256;
+            if (a >= 256 || b <= a) lo = hi = 0;
+            else { lo = (unsigned)a; hi = (unsigned)b; }
+        }
+        for (unsigned px = lo; px < hi; px++) {
             int off = (int)px - x0;
             bool dot = off >= 0 && (unsigned)off < w &&
                        (bits & (0x8000 >> (mag ? off >> 1 : off)));
@@ -542,9 +580,8 @@ V9968_HOT unsigned v9968_render_line_c15(v9968_t *v, unsigned line, uint16_t out
     l.ho_l = text ? 0 : (v->regs[27] & 7);
     l.x0 = text ? 0 : ((unsigned)(v->regs[26] & 0x3F) << 3);
 
-    for (unsigned i = 0; i < n; i++) c[i] = hires ? ((i & 1) ? br : bl) : bl;
-
     if (text) {
+        for (unsigned i = 0; i < n; i++) c[i] = hires ? ((i & 1) ? br : bl) : bl;
         if (l.mode == V9968_MODE_T1) render_text1(&l, c);
         else                         render_text2(&l, c);
         return n;
@@ -559,6 +596,8 @@ V9968_HOT unsigned v9968_render_line_c15(v9968_t *v, unsigned line, uint16_t out
 
     unsigned sub = hires ? 2 : 1;
     unsigned first = l.ho_l * sub, count = dots * sub;
+    /* the picture covers everything from `first` on: only the left edge is border */
+    for (unsigned i = 0; i < first; i++) c[i] = hires ? ((i & 1) ? br : bl) : bl;
     if (l.mode == V9968_MODE_G7) {
         if (v->regs[25] & 0x08) {
             /* J and K need a whole 4-dot group: the YJK picture comes out 4
