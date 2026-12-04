@@ -30,5 +30,6 @@ bool storage_dropping(void);         /* frames lost in the last second */
 void storage_screenshot(void);
 void storage_toggle_recording(void);
 void storage_print_status(void);
+void storage_bench(void);                 /* USB "bench": SD write speed, plain vs f_expand */
 
 #endif

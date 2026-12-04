@@ -80,6 +80,7 @@ typedef struct {
 } bfile_t;
 
 static uint8_t write_buf[WRITE_BUF] __attribute__((aligned(4)));
+static bool avi_expanded;                       /* the AVI's clusters were reserved (f_expand) */
 
 static int bf_flush(bfile_t *b) {
     if (!b->n) return 0;
@@ -297,6 +298,14 @@ static bool open_avi(void) {
     avi_file = (bfile_t){ .buf = write_buf, .cap = WRITE_BUF };
     idx_file = (bfile_t){ .buf = NULL, .cap = 0 };
     if (f_open(&avi_file.f, avi_name, FA_WRITE | FA_READ | FA_CREATE_ALWAYS) != FR_OK) return false;
+    /* One contiguous run of clusters, reserved up front: the stream then goes
+     * out in big sequential writes, without cluster allocation and FAT updates
+     * in between (a card stalls on those). close_avi() cuts it to length. */
+    avi_expanded = false;
+    static const uint32_t expand_mb[] = { AVI_MAX_BYTES >> 20, 256u };
+    for (unsigned i = 0; i < sizeof(expand_mb) / sizeof(expand_mb[0]) && !avi_expanded; i++)
+        avi_expanded = f_expand(&avi_file.f, (FSIZE_t)expand_mb[i] << 20, 1) == FR_OK;
+    if (!avi_expanded) printf("no contiguous space to reserve: the file grows as it is written\n");
     if (f_open(&idx_file.f, idx_name, FA_WRITE | FA_READ | FA_CREATE_ALWAYS) != FR_OK) {
         f_close(&avi_file.f);
         return false;
@@ -349,6 +358,8 @@ static bool close_avi(void) {
     }
     int err = avi_end(&avi);
     if (bf_flush(&avi_file)) err = -1;
+    if (avi_expanded && (f_lseek(&avi_file.f, avi.pos) != FR_OK || f_truncate(&avi_file.f) != FR_OK))
+        err = -1;                                  /* give back the reserved rest */
     if (f_close(&avi_file.f) != FR_OK) err = -1;
     f_close(&idx_file.f);
     f_unlink(idx_name);
@@ -486,4 +497,45 @@ void storage_print_status(void) {
            rec_state == R_IDLE ? "off" : rec_state == R_RUNNING ? "on" : "stopping",
            (unsigned long)cap->frames, (unsigned long)cap->lost_total,
            (unsigned)(free_head - free_tail), nslots);
+}
+
+/* ---- SD speed test (USB command "bench") ---------------------------------- */
+
+static void bench_one(const char *name, bool expand) {
+    enum { CHUNK = WRITE_BUF, TOTAL = 4 * 1024 * 1024 };
+    FIL f;
+    if (f_open(&f, name, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) { printf("bench: open failed\n"); return; }
+    uint32_t t0 = time_us_32();
+    if (expand && f_expand(&f, TOTAL, 1) != FR_OK) {
+        printf("bench: f_expand failed\n");
+        f_close(&f);
+        f_unlink(name);
+        return;
+    }
+    uint32_t t1 = time_us_32(), worst = 0;
+    for (uint32_t done = 0; done < TOTAL; done += CHUNK) {
+        UINT bw;
+        uint32_t a = time_us_32();
+        FRESULT r = f_write(&f, write_buf, CHUNK, &bw);
+        uint32_t d = time_us_32() - a;
+        if (d > worst) worst = d;
+        if (r != FR_OK || bw != CHUNK) { printf("bench: write error %d\n", (int)r); break; }
+    }
+    f_sync(&f);
+    uint32_t t2 = time_us_32();
+    f_close(&f);
+    f_unlink(name);
+    printf("bench %s: %u KB in %lu ms = %lu KB/s (expand %lu ms), slowest 32KB write %lu ms\n",
+           expand ? "f_expand" : "plain   ", TOTAL / 1024u, (unsigned long)((t2 - t1) / 1000u),
+           (unsigned long)((uint64_t)TOTAL * 1000000u / 1024u / (t2 - t1)),
+           (unsigned long)((t1 - t0) / 1000u), (unsigned long)(worst / 1000u));
+}
+
+void storage_bench(void) {
+    if (!mounted || rec_state != R_IDLE) { printf("bench: needs a mounted card, not recording\n"); return; }
+    memset(write_buf, 0x5A, sizeof(write_buf));
+    bench_one(CAPTURE_DIR "/BENCH1.TMP", false);
+    bench_one(CAPTURE_DIR "/BENCH2.TMP", true);
+    bench_one(CAPTURE_DIR "/BENCH3.TMP", false);
+    bench_one(CAPTURE_DIR "/BENCH4.TMP", true);
 }

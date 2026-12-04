@@ -163,6 +163,8 @@ static void usb_commands(void) {
         storage_screenshot();
     } else if (!strcmp(line, "rec")) {
         storage_toggle_recording();
+    } else if (!strcmp(line, "bench")) {
+        storage_bench();
     } else if (!strcmp(line, "stat")) {
         storage_print_status();
         printf("%s: %lu events, frame %lu, resyncs %lu, /INT ignored %lu, acks %lu, %s, ring peak %lu, "
@@ -179,7 +181,7 @@ static void usb_commands(void) {
         for (int i = 0; i < 28; i++) printf(" %02X", r[i]);
         printf("\n");
     } else if (line[0]) {
-        printf("commands: shot, rec, stat\n");
+        printf("commands: shot, rec, stat, bench\n");
     }
 }
 
