@@ -29,8 +29,8 @@ void audio_init(uint32_t *fifo, uint32_t entries) {
     audio_fifo = fifo;
     audio_fifo_mask = entries - 1u;
 
-    /* SCKI: clk_sys / 20 = 12MHz, integer divider (no jitter) */
-    clock_gpio_init(PIN_ADC_SCKI, CLOCKS_CLK_GPOUT0_CTRL_AUXSRC_VALUE_CLK_SYS, AUDIO_SCKI_DIV);
+    /* SCKI: clk_sys / n = 12MHz, integer divider (no jitter) */
+    clock_gpio_init(PIN_ADC_SCKI, CLOCKS_CLK_GPOUT0_CTRL_AUXSRC_VALUE_CLK_SYS, (float)(clock_get_hz(clk_sys) / AUDIO_SCKI_HZ));
 
     PIO pio = pio0;
     uint sm = (uint)pio_claim_unused_sm(pio, true);

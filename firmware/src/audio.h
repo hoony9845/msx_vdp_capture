@@ -12,7 +12,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define AUDIO_SCKI_DIV    20u
+#define AUDIO_SCKI_HZ     12000000u     /* clk_sys must be a multiple of it */
 #define AUDIO_RATE        46875u        /* 240MHz / 20 / 256 */
 
 /* fifo: power-of-two number of 32-bit entries (L in bits 0-15, R in 16-31) */

@@ -39,7 +39,10 @@
 #include "storage.h"
 #include "ui.h"
 
-#define SYS_CLOCK_KHZ 240000u
+/* 384MHz at 1.30V like msx_v9990 (same Core2350B): recording the picture needs
+ * about twice the render time of the line interrupt that 240MHz gave. pll_sys
+ * makes it directly (1536MHz / 4); pll_usb stays at 48MHz for USB. */
+#define SYS_CLOCK_KHZ 384000u
 
 #define POOL_PREV_MSX  V9968_VRAM_SIZE_V58
 #define POOL_GEO_SIZE  ((sizeof(geo3d_t) + 63u) & ~63u)
@@ -59,11 +62,15 @@ static void __not_in_flash_func(set_flash_divisor)(uint32_t clkdiv, uint32_t rxd
 }
 
 static void init_clocks(void) {
-    vreg_set_voltage(VREG_VOLTAGE_1_20);
-    sleep_ms(2);
-    set_flash_divisor(3, 2);                     /* 80MHz flash */
+    vreg_set_voltage(VREG_VOLTAGE_1_30);
+    sleep_ms(10);
+    set_flash_divisor(5, 3);                     /* 76.8MHz flash at 384MHz */
     set_sys_clock_khz(SYS_CLOCK_KHZ, true);
 }
+
+/* Time spent in capture_line, per line (microseconds): lines of a recorded
+ * or screenshot frame against the others (stat prints it) */
+static struct { uint32_t n, sum, max; } line_cost[2];
 
 /* core1 queued line snapshots: render them (capture.c) */
 static void __not_in_flash_func(line_irq)(void) {
@@ -76,7 +83,13 @@ static void __not_in_flash_func(line_irq)(void) {
          * ADC's DMA ring holds (1024 samples, 22 ms): empty it on the way,
          * before each line (a frame start reads the count) */
         audio_poll();
+        unsigned enc_frame = cap.slot != NULL || cap.shot == SHOT_CAPTURING;
+        uint32_t t0 = time_us_32();
         capture_line(&cap, &q->q[q->tail & (LINE_QUEUE_SIZE - 1u)]);
+        uint32_t dt = time_us_32() - t0;
+        line_cost[enc_frame].n++;
+        line_cost[enc_frame].sum += dt;
+        if (dt > line_cost[enc_frame].max) line_cost[enc_frame].max = dt;
         __dmb();
         q->tail++;
     }
@@ -174,6 +187,13 @@ static void usb_commands(void) {
                bus_clock_from_slot() ? "CLOCK pin" : "timer (no CLOCK)", (unsigned long)bus_ring_peak(),
                (unsigned long)line_queue.dropped, (unsigned long)cap.lines_missed,
                snoop_pal_timing(&snoop) ? "50Hz" : "60Hz");
+        for (int k = 1; k >= 0; k--)
+            if (line_cost[k].n)
+                printf("line cost (%s): %lu lines, avg %lu.%lu us, max %lu us (a line lasts 63 us)\n",
+                       k ? "recorded/shot frames" : "other frames", (unsigned long)line_cost[k].n,
+                       (unsigned long)(line_cost[k].sum / line_cost[k].n),
+                       (unsigned long)(line_cost[k].sum * 10u / line_cost[k].n % 10u),
+                       (unsigned long)line_cost[k].max);
         printf("audio: %s, %lu samples received\n", audio_active() ? "ADC running" : "no ADC signal",
                (unsigned long)audio_count());
         const uint8_t *r = snoop.chip == SNOOP_CHIP_V9990 ? snoop.gfx.regs : snoop.vdp.regs;

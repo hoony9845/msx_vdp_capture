@@ -14,6 +14,7 @@
 #include <assert.h>
 #include "pico/stdlib.h"
 #include "pico/multicore.h"
+#include "hardware/clocks.h"
 #include "hardware/dma.h"
 #include "hardware/pio.h"
 #include "hardware/pwm.h"
@@ -168,6 +169,8 @@ void bus_init(const bus_config_t *c, uint8_t *vram) {
     sm_config_set_in_pins(&pc, PIN_A0);
     sm_config_set_in_shift(&pc, false, false, 32);
     sm_config_set_fifo_join(&pc, PIO_FIFO_JOIN_RX);
+    /* the sample delay of bus.pio is 33 PIO clocks = 137ns at 240MHz: keep it */
+    sm_config_set_clkdiv(&pc, (float)clock_get_hz(clk_sys) / 240000000.0f);
     pio_sm_set_consecutive_pindirs(bus_pio, sm, PIN_A0, BUS_PINS, false);
     pio_sm_init(bus_pio, sm, offset, &pc);
 
