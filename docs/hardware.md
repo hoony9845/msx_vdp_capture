@@ -76,7 +76,7 @@ MSX 오디오 출력 ──► J3 3.5mm (팁 L, 링 R) ──► 1µF ──► 
 | 21 | /RESET | 39 | 모듈의 빨간 LED (하트비트) |
 | 44 | LED 9990 (VDP 표시) | 45 / 46 | LED MSX / 9968 (VDP 표시) |
 | 23 | CLOCK (PWM 슬라이스 3 B채널로 계수) | 40 / 41 / 42 | LED STAT / REC / SD |
-| 24 | ADC SCKI (GPOUT2, clk_sys/20 = 12MHz) | 26 / 27 / 28 | ADC BCK / LRCK / DOUT (I2S 입력) |
+| 24 | ADC SCKI (GPOUT2, clk_sys/32 = 12MHz) | 26 / 27 / 28 | ADC BCK / LRCK / DOUT (I2S 입력) |
 | 47 | PSRAM CS (모듈 내장) | | |
 
 - PIO는 GPIO 0–17을 한 번에 읽는다(A0–A7, D0–D7, /RD, /WR). 핀을 바꿀 때 이 순서를 유지할 것.
@@ -90,7 +90,7 @@ MSX 오디오 출력 ──► J3 3.5mm (팁 L, 링 R) ──► 1µF ──► 
   - MSX 본체가 RCA 단자면 RCA–3.5mm 케이블을 쓴다.
   - 모노 출력이면 설정에서 `audio=mono`로 한다(왼쪽 = 팁 채널만 기록).
 - 녹음되는 것은 MSX가 실제로 내보내는 소리 전부다: PSG, SCC, MSX-MUSIC, MSX-AUDIO, MoonSound, 터보 R PCM, 키 클릭.
-- 샘플레이트: ADC 시스템 클럭이 clk_sys 240MHz를 정수 20으로 나눈 12MHz라서 fs = 12MHz / 256 = **46.875kHz**다(분수 분주가 없어 지터가 없다).
+- 샘플레이트: ADC 시스템 클럭이 clk_sys 384MHz를 정수 32로 나눈 12MHz라서 fs = 12MHz / 256 = **46.875kHz**다(분수 분주가 없어 지터가 없다).
   - ADC는 RP2350의 크리스털, 영상은 MSX의 크리스털로 돈다.
   - 녹화가 끝나면 받은 샘플 수를 MSX 프레임 수로 나눠 실제 레이트를 재고, 그 값을 AVI 헤더에 쓴다. 그래서 길게 녹화해도 소리와 화면이 어긋나지 않는다.
 - AVI에는 16비트 PCM으로 저장한다. 영상 프레임마다 그 프레임 시작 시점까지의 소리를 넣는다.
