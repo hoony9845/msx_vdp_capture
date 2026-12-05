@@ -416,8 +416,19 @@ static void render_sprites(const line_t *l, bool *any) {
             aa = (sat & ~0x1FFu) | (plane << 2);
         else
             aa = (sat & ~0x7Fu) | (plane << 2);
+        /* mode 1/2 planes: the Y byte first, the other three only for a plane
+         * that is on this line (most are not, and VRAM is slow to read) */
         unsigned na = sp3 ? 8 : 4;
-        for (unsigned i = 0; i < na; i++) a[i] = rd(l, aa + i);
+        if (sp3) {
+            for (unsigned i = 0; i < na; i++) a[i] = rd(l, aa + i);
+        } else {
+            a[0] = rd(l, aa);
+            if (a[0] == finish_y && !shuffle) break;
+            uint32_t off0 = (uint32_t)(py9 - (int32_t)a[0]) & 0x3FF;
+            unsigned size_shift0 = (si ? 4 : 3) + (mag ? 1 : 0);
+            if (((off0 & 0xFF) >> size_shift0) != 0) continue;
+            for (unsigned i = 1; i < na; i++) a[i] = rd(l, aa + i);
+        }
 
         bool visible;
         unsigned row;
