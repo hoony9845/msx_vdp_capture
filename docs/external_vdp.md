@@ -4,11 +4,12 @@
 
 | 칩 | 카트리지 | 포트 | DIP 스위치 |
 |---|---|---|---|
-| MSX VDP (기본) | 본체 (TMS9918, V9938, V9958) | 98h–9Bh | 모두 OFF |
+| MSX VDP | 본체 (TMS9918, V9938, V9958) | 98h–9Bh (`port=`) | 모두 OFF + `CAPTURE.INI`에 `port=` |
 | V9968 + geo3d v2.0 | HRA!의 V9968 카트리지 | 88h–8Ch (V9968), 8Dh/8Fh (geo3d) | 1 (9968) |
 | V9968 + geo3d v2.0 (본체 VDP 자리) | MSX2++ 내장, 또는 카트리지 DIP 스위치 98h | 98h–9Ch (V9968), 9Dh/9Fh (geo3d) | 3 (98h), 1은 상관없음 |
 | V9990 | GFX9000, PowerGraph 등 | 60h–6Fh | 2 (9990), 1·3보다 우선 |
 
+- 우선순위: 1. DIP 스위치, 2. 스위치가 모두 OFF면 `CAPTURE.INI`의 `port=`(본체 VDP), 3. `port=`가 없으면 98h(DIP 3과 같다).
 - **한 번에 한 칩만** 따라간다. 외장 칩을 고르면 본체 VDP 화면은 캡쳐하지 않는다.
 - 포트를 바꾼 카트리지는 `CAPTURE.INI`의 `chip_port=`(16진수)로 지정한다(DIP 1, 2일 때). 기본값 `auto`는 위 표의 포트다.
 - rev 0.3까지 쓰던 `chip=` 설정은 없어졌다(있어도 무시).

@@ -148,6 +148,12 @@ static int followed_ctrl;
 /* The chip the DIP switch asks for (ui.h), and its base port. */
 static snoop_chip_t wanted_chip(uint8_t *port) {
     unsigned d = ui_dip();
+    /* 1. the DIP switches. 2. all off: the MSX VDP at port= of CAPTURE.INI.
+     * 3. no port= there: 98h (as switch 3). Until the INI was read (a card
+     * that is being mounted) the MSX VDP stays, so the chip is not switched
+     * twice while the BIOS boots. */
+    bool ini_known = storage_mounted() || !sd_present() || storage_error();
+    if (!d && !config.port_set && ini_known) d = DIP_98H;
     if (d & DIP_V9990) {
         *port = config_chip_port(&config, SNOOP_CHIP_V9990);
         return SNOOP_CHIP_V9990;
