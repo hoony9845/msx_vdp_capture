@@ -89,6 +89,14 @@ static VIDENC_HOT uint8_t map_colour(videnc_t *e, uint16_t c) {
     return (uint8_t)i;
 }
 
+/* map_colour for a colour already in the palette (the usual case), without
+ * the call: the adaptive palette needs only the assigned bit and the table */
+static inline VIDENC_HOT uint8_t map_fast(videnc_t *e, uint16_t c) {
+    c &= 0x7FFF;
+    if (!e->cube && bit_test(e->assigned, c)) return e->lut[c];
+    return map_colour(e, c);
+}
+
 /* ------------------------------------------------------------------ */
 /* RLE8                                                                */
 /* ------------------------------------------------------------------ */
@@ -256,10 +264,12 @@ VIDENC_HOT void videnc_row(videnc_t *e, unsigned y, const uint16_t *c15, unsigne
     fill_missing(e, y);
     uint32_t tm = e->now_us ? e->now_us() : 0;
     unsigned w = e->w;
-    /* a run of one colour is mapped once */
-    uint32_t pc = 0x10000u;                  /* no colour */
-    uint8_t pi = 0;
-#define MAP_RUN(c) ((uint32_t)(c) == pc ? pi : (pc = (c), pi = map_colour(e, (uint16_t)pc)))
+    /* the last two colours are remembered: a run of one colour is mapped
+     * once, and so is a picture of two colours alternating (SCREEN 2 cells) */
+    uint32_t pc = 0x10000u, pc2 = 0x10000u;  /* no colour */
+    uint8_t pi = 0, pi2 = 0;
+#define MAP_RUN(c) ((uint32_t)(c) == pc ? pi : (uint32_t)(c) == pc2 ? pi2 : \
+                    (pc2 = pc, pi2 = pi, pc = (c), pi = map_fast(e, (uint16_t)pc)))
     if (n == w) {
         for (unsigned x = 0; x < w; x++) e->cur[x] = MAP_RUN(c15[x]);
     } else if (n == 2 * w) {
@@ -267,7 +277,7 @@ VIDENC_HOT void videnc_row(videnc_t *e, unsigned y, const uint16_t *c15, unsigne
     } else if (2 * n == w) {
         for (unsigned x = 0; x < n; x++) e->cur[2 * x] = e->cur[2 * x + 1] = MAP_RUN(c15[x]);
     } else {
-        for (unsigned x = 0; x < w; x++) e->cur[x] = map_colour(e, c15[(x * n) / w]);
+        for (unsigned x = 0; x < w; x++) e->cur[x] = map_fast(e, c15[(x * n) / w]);
     }
 #undef MAP_RUN
     e->next_row = y + 1;
