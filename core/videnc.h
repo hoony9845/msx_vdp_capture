@@ -23,9 +23,14 @@
 
 #define VIDENC_MAX_W     512
 #define VIDENC_MAX_H     240          /* V9990 B2/B4 (MSX VDP: 212) */
-/* worst case of one row: 1 changed dot + a 4-dot gap repeated = 1.2 bytes/dot,
- * plus a row skip in front of it */
-#define VIDENC_ROW_MAX(w)    ((w) * 5u / 4u + 20u)
+/* worst case of one row: 3 different changed dots (a literal of 3 and its pad:
+ * 6 bytes) and the 4-dot gap after them (a skip: 4 bytes), repeated = 10
+ * bytes per 7 dots; other lengths of the changed stretch are cheaper per
+ * dot (1: 6/5, 2: 8/6, 4: 10/8). Plus a skip in front of the row and its
+ * end-of-line: 10 * ceil(w / 7) + 8, rounded up. A row bigger than this
+ * overflows the encoder's row buffer (it did, at 5/4 per dot: a hard fault
+ * in a recording at 512 dots; test_capture checks the worst row). */
+#define VIDENC_ROW_MAX(w)    ((w) * 10u / 7u + 32u)
 #define VIDENC_FRAME_MAX(w, h) ((h) * VIDENC_ROW_MAX(w) + 4u)
 #define VIDENC_CUBE_COLOURS  252u
 

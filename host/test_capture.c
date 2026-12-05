@@ -125,6 +125,24 @@ static void test_videnc(void) {
         for (unsigned x = 0; x < 512; x++) pic[y][x] = (uint16_t)((x & 1) ? 0x001Fu : 0x7C00u);
     CHECK(round_trip(512, h, false, &n, &key) == 0, "512 wide");
     printf("  512 wide alternating dots: %u bytes\n", n);
+    /* 8: the worst row for the encoder: 3 changed dots (each different, so a
+     * literal of 3 plus its pad) then 4 unchanged ones, over and over. The
+     * skip code makes this 10 bytes per 7 dots: more than the 5/4 of a
+     * plain row. A row bigger than VIDENC_ROW_MAX overflows put_row's buffer
+     * (it did: a hard fault in the middle of a recording at 512 dots). */
+    static const uint16_t worst3[3] = { 0x001F, 0x03E0, 0x7C00 };
+    for (unsigned w2 = 256; w2 <= 512; w2 *= 2) {
+        videnc_init(&enc, w2, h, prev, 600);
+        for (unsigned y = 0; y < h; y++)
+            for (unsigned x = 0; x < w2; x++) pic[y][x] = 0;
+        round_trip(w2, h, true, &n, &key);                  /* the reference picture */
+        for (unsigned y = 0; y < h; y++)
+            for (unsigned x = 0; x < w2; x++) pic[y][x] = x % 7 < 3 ? worst3[x % 7] : 0;
+        CHECK(round_trip(w2, h, false, &n, &key) == 0, "worst row, %u wide", w2);
+        CHECK(n / h <= VIDENC_ROW_MAX(w2), "worst row at %u dots: %u bytes per row, VIDENC_ROW_MAX is %u",
+              w2, n / h, (unsigned)VIDENC_ROW_MAX(w2));
+        printf("  worst delta row, %u wide: %u bytes (VIDENC_ROW_MAX %u)\n", w2, n / h, (unsigned)VIDENC_ROW_MAX(w2));
+    }
 }
 
 /* ---- snoop timing ---- */
