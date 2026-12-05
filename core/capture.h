@@ -41,6 +41,10 @@ typedef struct {
 } capture_slot_t;
 
 enum { SHOT_IDLE = 0, SHOT_REQUESTED, SHOT_CAPTURING, SHOT_READY };
+/* frames a new dot width must last before the file follows it (a mode set in
+ * two steps, a picture that flickers between two modes: no new file) */
+#define CAPTURE_FOLLOW_FRAMES 20u
+
 enum { REC_OFF = 0, REC_START, REC_ON, REC_STOP, REC_STOPPED };
 
 typedef struct {
@@ -75,6 +79,13 @@ typedef struct {
     uint8_t  *enc_prev;              /* VIDENC_MAX_W * VIDENC_MAX_H */
     unsigned vw, vh, fps_div, key_interval;
     unsigned vdiv;                   /* video uses every vdiv-th line (V9990 B5/B6: 2) */
+    /* width=auto: the file's width follows the screen mode (MSX VDP, V9968). When
+     * the dot width has been another one for CAPTURE_FOLLOW_FRAMES frames in a
+     * row, the recording stops with resize_pending set and resize_w = the new
+     * width: the writer closes the file and starts the next one with it. */
+    bool follow_width;
+    volatile bool resize_pending;
+    unsigned resize_w, width_votes;
     unsigned div_count;
     capture_slot_t *slot;            /* frame being encoded */
     unsigned lost;

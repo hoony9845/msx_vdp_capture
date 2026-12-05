@@ -60,6 +60,7 @@ void capture_rec_start(capture_t *c, unsigned w, unsigned h, unsigned vdiv,
     c->vdiv = vdiv ? vdiv : 1;
     c->fps_div = fps_div ? fps_div : 1;
     c->key_interval = key_interval;
+    c->width_votes = 0;
     c->rec = REC_START;
 }
 
@@ -102,6 +103,18 @@ static CAPTURE_HOT void frame_start(capture_t *c, const snoop_line_t *l) {
         break;
     default:
         break;
+    }
+    if (c->rec == REC_ON && c->follow_width && c->chip != SNOOP_CHIP_V9990) {
+        unsigned w = snoop_line_width(l);
+        c->width_votes = w == c->vw ? 0 : c->width_votes + 1;
+        if (c->width_votes >= CAPTURE_FOLLOW_FRAMES) {
+            c->width_votes = 0;
+            c->resize_w = w;
+            c->rec_audio_end = audio;
+            c->resize_pending = true;
+            c->rec = REC_STOPPED;           /* the writer closes the file, opens the next */
+            return;
+        }
     }
     if (c->rec != REC_ON) return;
     if (c->div_count++ % c->fps_div) return;

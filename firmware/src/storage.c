@@ -396,6 +396,7 @@ static void start_recording(void) {
     }
     rotate_pending = false;
     lost_mark = 0;
+    cap->follow_width = config.width == 0 && snoop.chip != SNOOP_CHIP_V9990;
     capture_rec_start(cap, rec_w, rec_h, rec_vdiv, config.fps_div, config.key_interval);
     rec_state = R_RUNNING;
     printf("recording started after %lu ms\n", (unsigned long)(to_ms_since_boot(get_absolute_time()) - t_start));
@@ -410,6 +411,7 @@ static void abort_recording(void) {
 void storage_toggle_recording(void) {
     if (rec_state == R_IDLE) start_recording();
     else if (rec_state == R_RUNNING) {
+        cap->resize_pending = false;            /* stopped by hand while a new file was due */
         capture_rec_stop(cap);
         rec_state = R_STOPPING;
     }
@@ -457,6 +459,19 @@ static void service_recording(void) {
         dropping = cap->lost_total != lost_mark;
         lost_mark = cap->lost_total;
         lost_mark_ms = now;
+    }
+
+    /* the screen's dot width changed (width=auto): this file ends, the next one
+     * has the new width */
+    if (rec_state == R_RUNNING && cap->resize_pending && cap->rec == REC_STOPPED &&
+        ready_tail == ready_head && !cap->slot) {
+        if (!card_error) write_audio_upto(cap->rec_audio_end);
+        printf("screen width now %u dots: next file\n", cap->resize_w);
+        if (!close_avi()) card_error = true;
+        cap->resize_pending = false;
+        rec_state = R_IDLE;
+        dropping = false;
+        if (!card_error) start_recording();
     }
 
     if (rec_state == R_STOPPING && (cap->rec == REC_STOPPED || cap->rec == REC_OFF) &&

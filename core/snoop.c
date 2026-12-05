@@ -124,6 +124,13 @@ unsigned snoop_display_width(const snoop_t *s) {
     return (m == 0x10 || m == 0x14 || m == 0x09) ? 512 : 256;      /* G5, G6, T2 */
 }
 
+/* the same for a line's register snapshot (MSX VDP, V9968) */
+unsigned snoop_line_width(const snoop_line_t *l) {
+    unsigned m = ((l->v.regs[0] >> 1) & 7u) << 2 | ((l->v.regs[1] >> 3) & 1u) << 1 |
+                 ((l->v.regs[1] >> 4) & 1u);
+    return (m == 0x10 || m == 0x14 || m == 0x09) ? 512 : 256;      /* G5, G6, T2 */
+}
+
 static inline bool frame_int_enabled(const snoop_t *s) {
     if (is_gfx(s)) return s->gfx.regs[V9990_R_INT_ENABLE] & V9990_INT_VI;
     return s->vdp.regs[1] & 0x20;                                    /* IE0 */

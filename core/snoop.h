@@ -160,6 +160,8 @@ static inline uint32_t snoop_frame_master_clocks(const snoop_t *s) {
 static inline bool snoop_pal_timing(const snoop_t *s) { return snoop_lines_per_frame(s) == SNOOP_LINES_PAL; }
 /* Native width of the picture now on screen (256/512, V9990 256 .. 1024) */
 unsigned snoop_display_width(const snoop_t *s);
+/* ... of a line's snapshot: 256 or 512 dots (MSX VDP, V9968) */
+unsigned snoop_line_width(const snoop_line_t *l);
 static inline const char *snoop_chip_name(snoop_chip_t c) {
     return c == SNOOP_CHIP_V9990 ? "V9990" : c == SNOOP_CHIP_V9968 ? "V9968" : "MSX VDP";
 }

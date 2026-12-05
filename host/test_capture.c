@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "avi.h"
+#include "capture.h"
 #include "snoop.h"
 #include "videnc.h"
 
@@ -143,6 +144,66 @@ static void test_videnc(void) {
               w2, n / h, (unsigned)VIDENC_ROW_MAX(w2));
         printf("  worst delta row, %u wide: %u bytes (VIDENC_ROW_MAX %u)\n", w2, n / h, (unsigned)VIDENC_ROW_MAX(w2));
     }
+}
+
+/* ---- the video's width follows the screen mode (width=auto) ---- */
+static capture_slot_t *fw_slot;
+static capture_slot_t *fw_get(void *ctx) { (void)ctx; return fw_slot; }
+static void fw_put(void *ctx, capture_slot_t *s) { (void)ctx; (void)s; }
+
+/* one whole picture of the MSX VDP in the mode given by R#0 / R#1 */
+static void fw_frame(capture_t *c, unsigned f, unsigned r0, unsigned r1) {
+    snoop_line_t l;
+    memset(&l, 0, sizeof(l));
+    l.height = 212;
+    l.frame = f;
+    l.chip = SNOOP_CHIP_MSX;
+    l.v.regs[0] = (uint8_t)r0;
+    l.v.regs[1] = (uint8_t)r1;
+    for (unsigned y = 0; y <= 212; y++) {
+        l.line = (uint16_t)y;
+        capture_line(c, &l);
+    }
+}
+
+static void test_follow_width(void) {
+    static uint8_t fw_vram[V9968_VRAM_SIZE_V58];
+    static uint8_t fw_prev[VIDENC_MAX_W * VIDENC_MAX_H];
+    static videnc_t fw_enc;
+    static capture_t c;
+    capture_init(&c, fw_vram, NULL, &fw_enc, fw_prev);
+    c.slot_cap = VIDENC_FRAME_MAX(VIDENC_MAX_W, CAPTURE_VIDEO_H);
+    fw_slot = malloc(sizeof(capture_slot_t) + c.slot_cap);
+    c.slot_get = fw_get;
+    c.slot_put = fw_put;
+    enum { G4 = 0x06, G5 = 0x08 };                 /* R#0: SCREEN 5 (256 dots), SCREEN 6 (512) */
+    unsigned f = 0;
+    c.follow_width = true;
+    capture_rec_start(&c, 256, CAPTURE_VIDEO_H, 1, 1, 60);
+    for (int i = 0; i < 5; i++) fw_frame(&c, f++, G4, 0x60);
+    CHECK(c.rec == REC_ON && !c.resize_pending, "256 dots, in a 256 mode: the recording goes on");
+    /* a flicker into the other mode, shorter than CAPTURE_FOLLOW_FRAMES: no new file */
+    for (int i = 0; i < 10; i++) fw_frame(&c, f++, G5, 0x60);
+    for (int i = 0; i < 5; i++) fw_frame(&c, f++, G4, 0x60);
+    for (int i = 0; i < 10; i++) fw_frame(&c, f++, G5, 0x60);
+    CHECK(c.rec == REC_ON && !c.resize_pending, "a short flicker into 512 dots: no new file");
+    /* a mode that stays: the recording stops, asking for the new width */
+    for (unsigned i = 0; i < CAPTURE_FOLLOW_FRAMES - 11; i++) fw_frame(&c, f++, G5, 0x60);
+    CHECK(c.rec == REC_ON && !c.resize_pending, "one frame short of the limit");
+    fw_frame(&c, f++, G5, 0x60);
+    CHECK(c.rec == REC_STOPPED && c.resize_pending && c.resize_w == 512, "512 dots for good: rec %d width %u",
+          c.rec, c.resize_w);
+    /* the next file at 512 dots: the same mode goes on without a request */
+    c.resize_pending = false;
+    capture_rec_start(&c, 512, CAPTURE_VIDEO_H, 1, 1, 60);
+    for (int i = 0; i < 60; i++) fw_frame(&c, f++, G5, 0x60);
+    CHECK(c.rec == REC_ON && !c.resize_pending, "512 dots in a 512 mode: the recording goes on");
+    /* a width set by hand never follows */
+    c.follow_width = false;
+    for (int i = 0; i < 60; i++) fw_frame(&c, f++, G4, 0x60);
+    CHECK(c.rec == REC_ON && !c.resize_pending, "fixed width: no new file");
+    free(fw_slot);
+    printf("  follows a stable mode, not a flicker, not a fixed width\n");
 }
 
 /* ---- snoop timing ---- */
@@ -331,6 +392,8 @@ static void test_avi_audio(const char *path) {
 }
 
 int main(int argc, char **argv) {
+    printf("follow width\n");
+    test_follow_width();
     printf("videnc\n");
     test_videnc();
     printf("snoop\n");
