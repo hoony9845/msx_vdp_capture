@@ -81,7 +81,11 @@ static struct { uint32_t n, sum, max; } line_cost[2];
  * USB, LEDs) no time at all. Past the budget the rest
  * of the frame's lines are skipped: the encoder takes rows it was not given
  * as unchanged, so the bottom of that picture stays as it was. */
-#define SHED_BUDGET_PERCENT 83u
+#define SHED_BUDGET_PERCENT 100u
+/* A frame that costs more than its period is no reason to cut it short as
+ * long as the queue is not backing up: the frames after it (a video of 24
+ * fps changes the picture every 2.5th frame) are cheap and catch up. */
+#define SHED_BACKLOG 128u
 static uint32_t last_reset[4];      /* diag.h: what the registers held after a watchdog restart */
 static bool last_reset_valid;
 static void print_last_reset(const char *what) {
@@ -99,6 +103,12 @@ static void print_last_reset(const char *what) {
 #define SLOW_LINE_US 400u
 static struct { uint16_t line, height; uint32_t dt, st[4]; } slow_ev[8];
 static volatile uint32_t slow_n, slow_cat[3], slow_us[3];
+/* Per recorded frame: the time its lines took in capture_line (1 ms bins, the
+ * last one is 19 ms and more), and for frames that were cut short and those
+ * that were not: how many, and the time in render and in encode */
+static volatile uint32_t busy_hist[20];
+static volatile struct { uint32_t n, render, encode, lines; } frame_cls[2];
+static uint32_t frame_st0[4], frame_lines;
 static uint32_t frame_busy_us;
 static bool shedding;
 static volatile uint32_t frames_shed, lines_shed;
@@ -118,6 +128,8 @@ static void __not_in_flash_func(line_irq)(void) {
         if (l->line == 0) {
             frame_busy_us = 0;
             shedding = false;
+            for (unsigned s = 0; s < 4; s++) frame_st0[s] = cap.prof_us[s];
+            frame_lines = 0;
         }
         if (shedding && l->line != 0 && l->line < l->height && cap.shot != SHOT_CAPTURING) {
             lines_shed++;               /* not drawn, not encoded */
@@ -142,9 +154,20 @@ static void __not_in_flash_func(line_irq)(void) {
         }
         frame_busy_us += dt;
         if (!shedding && cap.slot && cap.shot != SHOT_CAPTURING &&
-            frame_busy_us > (snoop_pal_timing(&snoop) ? 19950u : 16683u) * SHED_BUDGET_PERCENT / 100u) {
+            (frame_busy_us > (snoop_pal_timing(&snoop) ? 19950u : 16683u) * SHED_BUDGET_PERCENT / 100u ||
+             q->head - q->tail > SHED_BACKLOG)) {
             shedding = true;
             frames_shed++;
+        }
+        if (enc_frame && l->line < l->height) frame_lines++;
+        if (enc_frame && l->line == l->height) {
+            unsigned b = frame_busy_us / 1000u;
+            busy_hist[b > 19 ? 19 : b]++;
+            unsigned k = shedding;
+            frame_cls[k].n++;
+            frame_cls[k].render += cap.prof_us[1] - frame_st0[1];
+            frame_cls[k].encode += cap.prof_us[2] - frame_st0[2];
+            frame_cls[k].lines += frame_lines;
         }
         line_cost[enc_frame].n++;
         line_cost[enc_frame].sum += dt;
@@ -271,6 +294,16 @@ static void usb_commands(void) {
                (unsigned long)(cap.frames ? cap.prof_us[1] / cap.frames : 0),
                (unsigned long)(cap.frames ? cap.prof_us[2] / cap.frames : 0),
                (unsigned long)(cap.frames ? cap.prof_us[3] / cap.frames : 0), (unsigned long)cap.frames);
+        printf("time per recorded frame in capture_line (ms: frames):");
+        for (unsigned b = 0; b < 20; b++) if (busy_hist[b]) printf(" %u:%lu", b, (unsigned long)busy_hist[b]);
+        printf("\n");
+        for (unsigned k = 0; k < 2; k++)
+            if (frame_cls[k].n)
+                printf("  %s: %lu frames, avg render %lu us, encode %lu us, %lu lines drawn\n",
+                       k ? "cut short" : "complete ", (unsigned long)frame_cls[k].n,
+                       (unsigned long)(frame_cls[k].render / frame_cls[k].n),
+                       (unsigned long)(frame_cls[k].encode / frame_cls[k].n),
+                       (unsigned long)(frame_cls[k].lines / frame_cls[k].n));
         printf("slow lines (> %u us in a recorded frame): %lu; first line %lu (%lu us), last line %lu (%lu us), others %lu (%lu us)\n",
                SLOW_LINE_US, (unsigned long)slow_n, (unsigned long)slow_cat[0], (unsigned long)slow_us[0],
                (unsigned long)slow_cat[1], (unsigned long)slow_us[1], (unsigned long)slow_cat[2],
