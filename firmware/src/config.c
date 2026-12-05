@@ -15,12 +15,13 @@ static const char default_ini[] =
     "\r\n"
     "; The VDP to capture is set with the DIP switch on the cartridge:\r\n"
     ";   1 = V9968 cartridge (88h), 2 = V9990, 3 = V9968 at 98h (MSX2++).\r\n"
-    "; With all switches OFF, chip= decides (anything else, or no line: 1):\r\n"
-    ";   chip=1  V9968 built into the MSX (MSX2++), at 98h\r\n"
+    "; With all switches OFF, chip= decides, with the number of the switch\r\n"
+    "; (anything else, or no line: 3):\r\n"
+    ";   chip=1  V9968 cartridge (external), at 88h\r\n"
     ";   chip=2  V9990 cartridge\r\n"
-    ";   chip=3  V9968 cartridge (external), at 88h\r\n"
-    "chip=1\r\n"
-    "; I/O port of the external chip (hex), for chip=2 / 3 or switch 1 / 2:\r\n"
+    ";   chip=3  V9968 built into the MSX (MSX2++), at 98h\r\n"
+    "chip=3\r\n"
+    "; I/O port of the external chip (hex), for chip=1 / 2 or switch 1 / 2:\r\n"
     "; auto = 60 (V9990) / 88 (V9968)\r\n"
     "chip_port=auto\r\n"
     "; auto (V9938/V9958, also right for most MSX1 software) or tms9918\r\n"
@@ -48,7 +49,7 @@ static const char default_ini[] =
 void config_defaults(config_t *c) {
     c->chip_port = -1;
     c->vdp_port = 0x98;
-    c->chip = 1;
+    c->chip = 3;
     c->vdp_type = SNOOP_VDP_AUTO;
     c->palette = SNOOP_PAL_AUTO;
     c->width = 0;
@@ -71,7 +72,7 @@ static void set(config_t *c, const char *k, const char *v) {
         c->chip_port = !strcmp(v, "auto") || !*v ? -1 : (int)(strtoul(v, NULL, 16) & 0xFF);
     } else if (!strcmp(k, "chip")) {
         unsigned n = (unsigned)strtoul(v, NULL, 10);
-        c->chip = (n == 2 || n == 3) ? (uint8_t)n : 1;
+        c->chip = (n == 1 || n == 2) ? (uint8_t)n : 3;
     } else if (!strcmp(k, "vdp")) {
         c->vdp_type = !strcmp(v, "tms9918") ? SNOOP_VDP_TMS9918 : SNOOP_VDP_AUTO;
     } else if (!strcmp(k, "palette")) {
