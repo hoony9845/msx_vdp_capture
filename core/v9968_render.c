@@ -24,6 +24,7 @@
  * the sprites, and the composition of the rest */
 uint32_t (*v9968_prof_now)(void);
 uint32_t v9968_prof_us[3];
+void (*v9968_row_read)(void *dst, const void *src, uint32_t len);
 #define PROF(t) uint32_t t = v9968_prof_now ? v9968_prof_now() : 0
 
 static uint8_t  bg_idx[LINE_MAX];         /* palette modes: palette index */
@@ -225,6 +226,25 @@ static uint32_t bitmap_row(const line_t *l, unsigned page_x8) {
            ((((base >> 10) & 0x1F) & (py >> 3)) << 10) | (py & 7) << 7;
 }
 
+/* One bitmap row in SRAM: a burst read of the row from VRAM (PSRAM) is far
+ * cheaper than a cache miss per 8 bytes. rowbuf[0..127] G4/G5 (one byte = 2 or
+ * 4 dots), G6 interleaved: even dots' bytes in [0..127], odd in [128..255],
+ * not interleaved: the 256 bytes in order. */
+static uint8_t rowbuf[256] __attribute__((aligned(4)));
+
+static void row_copy(void *dst, const void *src, uint32_t len) { memcpy(dst, src, len); }
+
+static void row_fetch(const line_t *l, uint32_t row) {
+    const v9968_t *v = l->v;
+    void (*rd_fn)(void *, const void *, uint32_t) = v9968_row_read ? v9968_row_read : row_copy;
+    if (l->mode == V9968_MODE_G6 && l->il) {
+        rd_fn(rowbuf,       v->vram + v9968_phys(v->vram_mask, true, row), 128);
+        rd_fn(rowbuf + 128, v->vram + v9968_phys(v->vram_mask, true, row | 1u), 128);
+    } else {
+        rd_fn(rowbuf, v->vram + v9968_phys(v->vram_mask, false, row), l->mode == V9968_MODE_G6 ? 256 : 128);
+    }
+}
+
 static void render_bitmap(const line_t *l, unsigned n) {
     unsigned x = l->x0;
     for (unsigned i = 0; i < n; ) {
@@ -233,22 +253,24 @@ static void render_bitmap(const line_t *l, unsigned n) {
         unsigned xx = x & 0xFF;
         unsigned run = 256 - xx;
         if (run > n - i) run = n - i;
+        if (l->mode == V9968_MODE_G4 || l->mode == V9968_MODE_G5 || l->mode == V9968_MODE_G6)
+            row_fetch(l, row);
         switch (l->mode) {
         case V9968_MODE_G4: {
             unsigned k = 0;
             if ((xx & 1) && k < run) {                  /* odd first dot: low nibble */
-                uint8_t c = rd(l, row | (xx >> 1)) & 15;
+                uint8_t c = rowbuf[xx >> 1] & 15;
                 bg_idx[i] = c; bg_zero[i] = c == 0;
                 k++; xx++;
             }
             for (; k + 1 < run; k += 2, xx += 2) {      /* a byte = two dots */
-                uint8_t b = rd(l, row | (xx >> 1));
+                uint8_t b = rowbuf[xx >> 1];
                 uint8_t c0 = b >> 4, c1 = b & 15;
                 bg_idx[i + k] = c0;     bg_zero[i + k] = c0 == 0;
                 bg_idx[i + k + 1] = c1; bg_zero[i + k + 1] = c1 == 0;
             }
             if (k < run) {                              /* last even dot: high nibble */
-                uint8_t c = rd(l, row | (xx >> 1)) >> 4;
+                uint8_t c = rowbuf[xx >> 1] >> 4;
                 bg_idx[i + k] = c; bg_zero[i + k] = c == 0;
             }
             break;
@@ -256,14 +278,14 @@ static void render_bitmap(const line_t *l, unsigned n) {
         case V9968_MODE_G5: {
             unsigned k = 0;
             if ((xx & 1) && k < run) {
-                uint8_t b = rd(l, row | (xx >> 1));
+                uint8_t b = rowbuf[xx >> 1];
                 uint8_t c0 = (b >> 2) & 3, c1 = b & 3;
                 bg_idx[2 * i] = c0;     bg_zero[2 * i] = c0 == 0;
                 bg_idx[2 * i + 1] = c1; bg_zero[2 * i + 1] = c1 == 0;
                 k++; xx++;
             }
             for (; k + 1 < run; k += 2, xx += 2) {
-                uint8_t b = rd(l, row | (xx >> 1));
+                uint8_t b = rowbuf[xx >> 1];
                 unsigned d = 2 * (i + k);
                 uint8_t c0 = b >> 6, c1 = (b >> 4) & 3, c2 = (b >> 2) & 3, c3 = b & 3;
                 bg_idx[d] = c0;     bg_zero[d] = c0 == 0;
@@ -272,7 +294,7 @@ static void render_bitmap(const line_t *l, unsigned n) {
                 bg_idx[d + 3] = c3; bg_zero[d + 3] = c3 == 0;
             }
             if (k < run) {
-                uint8_t b = rd(l, row | (xx >> 1));
+                uint8_t b = rowbuf[xx >> 1];
                 uint8_t c0 = b >> 6, c1 = (b >> 4) & 3;
                 unsigned d = 2 * (i + k);
                 bg_idx[d] = c0;     bg_zero[d] = c0 == 0;
@@ -282,7 +304,7 @@ static void render_bitmap(const line_t *l, unsigned n) {
         }
         case V9968_MODE_G6:
             for (unsigned k = 0; k < run; k++, xx++) {
-                uint8_t b = rd(l, row | xx);
+                uint8_t b = l->il ? rowbuf[((xx & 1u) << 7) | (xx >> 1)] : rowbuf[xx];
                 bg_idx[2 * (i + k)] = b >> 4;     bg_zero[2 * (i + k)] = (b >> 4) == 0;
                 bg_idx[2 * (i + k) + 1] = b & 15; bg_zero[2 * (i + k) + 1] = (b & 15) == 0;
             }

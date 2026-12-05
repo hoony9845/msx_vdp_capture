@@ -177,6 +177,9 @@ static inline uint32_t v9968_phys(uint32_t mask, bool interleave, uint32_t a) {
     if (!interleave) return a & mask;
     return ((a & 0x20000u) | ((a & 1u) << 16) | ((a >> 1) & 0xFFFFu)) & mask;
 }
+/* The renderer reads a bitmap row into SRAM before it decodes it: the firmware
+ * sets this to a PSRAM burst read (VRAM is in PSRAM), else memcpy. */
+extern void (*v9968_row_read)(void *dst, const void *src, uint32_t len);
 extern uint32_t (*v9968_prof_now)(void);   /* profiling, see v9968_render.c */
 extern uint32_t v9968_prof_us[3];
 unsigned v9968_display_height(const v9968_t *v);   /* 192, 212, 384 or 424 */

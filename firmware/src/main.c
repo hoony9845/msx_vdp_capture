@@ -378,6 +378,8 @@ int main(void) {
 
     stdio_init_all();
     size_t psram_size = psram_init();
+    psram_stream_init();
+    v9968_row_read = psram_stream_read;
     printf("MSX VDP capture: clk_sys %lu Hz, PSRAM %u KB\n",
            (unsigned long)clock_get_hz(clk_sys), (unsigned)(psram_size / 1024));
     if (psram_size < 2u * 1024u * 1024u) halt("PSRAM not found (Core2350B B1 or B2 needed)");

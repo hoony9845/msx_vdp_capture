@@ -6,6 +6,8 @@
  */
 #include "pico/stdlib.h"
 #include "hardware/clocks.h"
+#include "hardware/dma.h"
+#include "hardware/xip_cache.h"
 #include "hardware/structs/qmi.h"
 #include "hardware/structs/xip_ctrl.h"
 #include "hardware/sync.h"
@@ -111,6 +113,44 @@ static size_t __not_in_flash_func(psram_detect_and_init)(void) {
 
     restore_interrupts(irq);
     return size;
+}
+
+/* ---- bulk reads (renderer row fetch) ---- */
+
+static int stream_dma = -1;
+
+void psram_stream_init(void) {
+    stream_dma = dma_claim_unused_channel(true);
+    dma_channel_config c = dma_channel_get_default_config((uint)stream_dma);
+    channel_config_set_transfer_data_size(&c, DMA_SIZE_32);
+    channel_config_set_read_increment(&c, false);
+    channel_config_set_write_increment(&c, true);
+    channel_config_set_dreq(&c, DREQ_XIP_STREAM);
+    dma_channel_configure((uint)stream_dma, &c, NULL, (const void *)XIP_AUX_BASE, 0, false);
+}
+
+/* Copy `len` bytes at XIP address `src` (the cached PSRAM window) to `dst`
+ * with one streaming burst. Pending writes in the cache are cleaned first:
+ * the stream reads the chip, not the cache. Anything the stream cannot do
+ * (not word aligned, not in the PSRAM window) is copied by the CPU. */
+void __not_in_flash_func(psram_stream_read)(void *dst, const void *src, uint32_t len) {
+    uintptr_t a = (uintptr_t)src;
+    if (stream_dma < 0 || ((a | (uintptr_t)dst | len) & 3u) || len == 0 ||
+        a < (uintptr_t)PSRAM_BASE || a >= (uintptr_t)PSRAM_BASE + 0x01000000u) {
+        for (uint32_t i = 0; i < len; i++) ((uint8_t *)dst)[i] = ((const volatile uint8_t *)src)[i];
+        return;
+    }
+    uintptr_t c0 = (a - XIP_BASE) & ~(uintptr_t)(XIP_CACHE_LINE_SIZE - 1u);
+    uintptr_t c1 = (a - XIP_BASE + len + XIP_CACHE_LINE_SIZE - 1u) &
+                   ~(uintptr_t)(XIP_CACHE_LINE_SIZE - 1u);
+    xip_cache_clean_range(c0, c1 - c0);
+
+    while (xip_ctrl_hw->stream_ctr) tight_loop_contents();
+    dma_channel_set_write_addr((uint)stream_dma, dst, false);
+    dma_channel_set_trans_count((uint)stream_dma, len / 4u, true);
+    xip_ctrl_hw->stream_addr = a;
+    xip_ctrl_hw->stream_ctr = len / 4u;
+    dma_channel_wait_for_finish_blocking((uint)stream_dma);
 }
 
 size_t psram_init(void) {
