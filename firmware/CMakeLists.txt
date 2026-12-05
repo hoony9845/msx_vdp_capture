@@ -64,6 +64,7 @@ target_link_libraries(msx_vdp_capture
     hardware_pwm
     hardware_spi
     hardware_clocks
+    hardware_watchdog
 )
 
 # USB CDC (through the Core2350B FFC + Waveshare USB adapter): status and commands

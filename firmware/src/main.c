@@ -21,6 +21,7 @@
  */
 #include <assert.h>
 #include <stdio.h>
+#include "diag.h"
 #include <string.h>
 #include "pico/multicore.h"
 #include "pico/stdlib.h"
@@ -81,6 +82,17 @@ static struct { uint32_t n, sum, max; } line_cost[2];
  * of the frame's lines are skipped: the encoder takes rows it was not given
  * as unchanged, so the bottom of that picture stays as it was. */
 #define SHED_BUDGET_PERCENT 83u
+static uint32_t last_reset[4];      /* diag.h: what the registers held after a watchdog restart */
+static bool last_reset_valid;
+static void print_last_reset(const char *what) {
+    if ((last_reset[0] & 0xFFFFu) == DIAG_FAULT)
+        printf("%s: HARD FAULT at PC %08lX, LR %08lX\n", what, (unsigned long)last_reset[1],
+               (unsigned long)last_reset[2]);
+    else
+        printf("%s by the watchdog: stuck at step %lu (arg %lu), line interrupt %ld ms after the last feed\n",
+               what, (unsigned long)(last_reset[0] & 0xFFFFu), (unsigned long)last_reset[1],
+               (long)(int32_t)(last_reset[2] - last_reset[3]) / 1000);
+}
 static uint32_t frame_busy_us;
 static bool shedding;
 static volatile uint32_t frames_shed, lines_shed;
@@ -95,6 +107,7 @@ static void __not_in_flash_func(line_irq)(void) {
          * ADC's DMA ring holds (1024 samples, 22 ms): empty it on the way,
          * before each line (a frame start reads the count) */
         audio_poll();
+        diag_irq();
         const snoop_line_t *l = &q->q[q->tail & (LINE_QUEUE_SIZE - 1u)];
         if (l->line == 0) {
             frame_busy_us = 0;
@@ -223,6 +236,7 @@ static void usb_commands(void) {
                        (unsigned long)(line_cost[k].sum / line_cost[k].n),
                        (unsigned long)(line_cost[k].sum * 10u / line_cost[k].n % 10u),
                        (unsigned long)line_cost[k].max);
+        if (last_reset_valid) print_last_reset("last restart");
         printf("overload: %lu frames cut short (%lu lines skipped to leave the main loop time)\n",
                (unsigned long)frames_shed, (unsigned long)lines_shed);
         printf("encode split, us per frame: colour map %lu, row coding %lu, copy to slot %lu\n",
@@ -283,7 +297,17 @@ int main(void) {
     audio_init(audio_fifo_mem, audio_entries);
     cap.audio_now = audio_now;
 
+    if (watchdog_caused_reboot() && (watchdog_hw->scratch[0] & 0xFFFF0000u) == DIAG_MAGIC) {
+        for (int i = 0; i < 4; i++) last_reset[i] = watchdog_hw->scratch[i];
+        last_reset_valid = true;
+        watchdog_hw->scratch[0] = 0;
+        print_last_reset("RESTARTED");
+    }
+    watchdog_enable(DIAG_TIMEOUT_MS, true);
+
     for (;;) {
+        diag_feed();
+        diag_at(DIAG_UI, 0);
         unsigned b = ui_poll();
         if (b & BTN_SHOT) storage_screenshot();
         if (b & BTN_REC) storage_toggle_recording();
@@ -292,6 +316,7 @@ int main(void) {
         case 2: storage_toggle_recording(); break;
         default: break;
         }
+        diag_at(DIAG_STORAGE, 0);
         storage_poll();
         uint8_t port;
         snoop_chip_t chip = wanted_chip(&port);
@@ -302,6 +327,7 @@ int main(void) {
             followed_port = port;
             followed_ctrl = config.ctrl_port;
         }
+        diag_at(DIAG_USB, 0);
         usb_commands();
 
         if (!sd_present()) ui_set_status(STAT_NO_CARD);
@@ -312,4 +338,19 @@ int main(void) {
         ui_set_rec(storage_recording(), storage_dropping());
         ui_set_chip(snoop.chip);
     }
+}
+
+/* A fault restarts the board through the watchdog, with the faulting PC kept
+ * for `stat` (diag.h) */
+void __not_in_flash_func(hardfault_c)(uint32_t *sp) {
+    watchdog_hw->scratch[0] = DIAG_MAGIC | DIAG_FAULT;
+    watchdog_hw->scratch[1] = sp[6];                /* PC */
+    watchdog_hw->scratch[2] = sp[5];                /* LR */
+    watchdog_hw->scratch[3] = sp[5];
+    watchdog_reboot(0, 0, 0);
+    for (;;) {}
+}
+
+void __attribute__((naked)) __not_in_flash_func(isr_hardfault)(void) {
+    __asm volatile("tst lr, #4\n ite eq\n mrseq r0, msp\n mrsne r0, psp\n b hardfault_c\n");
 }

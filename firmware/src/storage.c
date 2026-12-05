@@ -30,6 +30,7 @@
 #include "avi.h"
 #include "bus.h"
 #include "config.h"
+#include "diag.h"
 #include "png.h"
 #include "sd_spi.h"
 #include "storage.h"
@@ -429,6 +430,7 @@ static void service_recording(void) {
     /* a few frames per call, so that the buttons stay responsive */
     for (int n = 0; n < 4 && ready_tail != ready_head; n++) {
         capture_slot_t *s = ready_q[ready_tail % MAX_SLOTS];
+        diag_at(DIAG_WRITE_SLOT, s->len);
         if (rec_state != R_IDLE && !card_error) write_slot(s);
         __compiler_memory_barrier();
         ready_tail++;
@@ -445,6 +447,7 @@ static void service_recording(void) {
     if (rec_state == R_STOPPING && (cap->rec == REC_STOPPED || cap->rec == REC_OFF) &&
         ready_tail == ready_head && !cap->slot) {
         if (cap->rec == REC_STOPPED && !card_error) write_audio_upto(cap->rec_audio_end);
+        diag_at(DIAG_CLOSE, 0);
         if (!close_avi()) card_error = true;
         cap->rec = REC_OFF;
         rec_state = R_IDLE;

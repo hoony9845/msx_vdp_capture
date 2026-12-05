@@ -11,6 +11,7 @@
 #include "hardware/spi.h"
 #include "board_pins.h"
 #include "sd_spi.h"
+#include "diag.h"
 
 #define SD_INIT_HZ   400000u
 #define SD_FAST_HZ   24000000u
@@ -52,11 +53,13 @@ static void dma_block(const uint8_t *tx, uint8_t *rx, uint32_t n) {
     channel_config_set_write_increment(&c, rx != NULL);
     dma_channel_configure(dma_rx, &c, rx ? rx : &sink, &spi_get_hw(SD_SPI)->dr, n, false);
 
+    diag_at(DIAG_SD_DMA, n);
     dma_start_channel_mask((1u << dma_tx) | (1u << dma_rx));
     dma_channel_wait_for_finish_blocking(dma_rx);
 }
 
 static bool wait_ready(uint32_t timeout_us) {
+    diag_at(DIAG_SD_BUSY, 0);
     absolute_time_t end = make_timeout_time_us(timeout_us);
     do {
         if (xfer(0xFF) == 0xFF) return true;
@@ -200,6 +203,8 @@ int sd_init(void) {
 int sd_read(uint8_t *buf, uint32_t sector, uint32_t count) {
     if (!ready) { printf("sd_read: card not ready\n"); return -1; }
     if (activity) activity();
+    diag_feed();
+    diag_at(DIAG_SD_READ, sector);
     uint32_t addr = block_addr ? sector : sector * 512u;
     uint32_t t0 = time_us_32();
     uint32_t total = count, done = 0;
@@ -230,6 +235,8 @@ int sd_read(uint8_t *buf, uint32_t sector, uint32_t count) {
 int sd_write(const uint8_t *buf, uint32_t sector, uint32_t count) {
     if (!ready) return -1;
     if (activity) activity();
+    diag_feed();
+    diag_at(DIAG_SD_WRITE, sector);
     uint32_t addr = block_addr ? sector : sector * 512u;
     bool ok;
     const char *why = "";
