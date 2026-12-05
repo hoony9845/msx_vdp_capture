@@ -74,6 +74,17 @@ static void init_clocks(void) {
 static struct { uint32_t n, sum, max; } line_cost[2];
 
 /* core1 queued line snapshots: render them (capture.c) */
+/* Time this interrupt may spend on one frame's lines. The loop below runs
+ * as long as lines are queued, so a picture that costs more than a frame
+ * period (a full-screen video in SCREEN 2 comes close) can leave the main loop (SD,
+ * USB, LEDs) no time at all. Past the budget the rest
+ * of the frame's lines are skipped: the encoder takes rows it was not given
+ * as unchanged, so the bottom of that picture stays as it was. */
+#define SHED_BUDGET_PERCENT 83u
+static uint32_t frame_busy_us;
+static bool shedding;
+static volatile uint32_t frames_shed, lines_shed;
+
 static void __not_in_flash_func(line_irq)(void) {
     while (sio_hw->fifo_st & SIO_FIFO_ST_VLD_BITS) (void)sio_hw->fifo_rd;
     multicore_fifo_clear_irq();
@@ -84,10 +95,27 @@ static void __not_in_flash_func(line_irq)(void) {
          * ADC's DMA ring holds (1024 samples, 22 ms): empty it on the way,
          * before each line (a frame start reads the count) */
         audio_poll();
+        const snoop_line_t *l = &q->q[q->tail & (LINE_QUEUE_SIZE - 1u)];
+        if (l->line == 0) {
+            frame_busy_us = 0;
+            shedding = false;
+        }
+        if (shedding && l->line != 0 && l->line < l->height && cap.shot != SHOT_CAPTURING) {
+            lines_shed++;               /* not drawn, not encoded */
+            __dmb();
+            q->tail++;
+            continue;
+        }
         unsigned enc_frame = cap.slot != NULL || cap.shot == SHOT_CAPTURING;
         uint32_t t0 = time_us_32();
-        capture_line(&cap, &q->q[q->tail & (LINE_QUEUE_SIZE - 1u)]);
+        capture_line(&cap, l);
         uint32_t dt = time_us_32() - t0;
+        frame_busy_us += dt;
+        if (!shedding && cap.slot && cap.shot != SHOT_CAPTURING &&
+            frame_busy_us > (snoop_pal_timing(&snoop) ? 19950u : 16683u) * SHED_BUDGET_PERCENT / 100u) {
+            shedding = true;
+            frames_shed++;
+        }
         line_cost[enc_frame].n++;
         line_cost[enc_frame].sum += dt;
         if (dt > line_cost[enc_frame].max) line_cost[enc_frame].max = dt;
@@ -195,6 +223,8 @@ static void usb_commands(void) {
                        (unsigned long)(line_cost[k].sum / line_cost[k].n),
                        (unsigned long)(line_cost[k].sum * 10u / line_cost[k].n % 10u),
                        (unsigned long)line_cost[k].max);
+        printf("overload: %lu frames cut short (%lu lines skipped to leave the main loop time)\n",
+               (unsigned long)frames_shed, (unsigned long)lines_shed);
         printf("encode split, us per frame: colour map %lu, row coding %lu, copy to slot %lu\n",
                (unsigned long)(cap.frames ? enc.prof_us[0] / cap.frames : 0),
                (unsigned long)(cap.frames ? enc.prof_us[1] / cap.frames : 0),
