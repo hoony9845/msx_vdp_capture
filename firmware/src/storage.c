@@ -167,6 +167,22 @@ static unsigned highest(const char *pattern, unsigned digits_at) {
     return best;
 }
 
+/* The first f_expand after a mount looks for free clusters from the start of
+ * the FAT: 5.5 s on a 32GB card with some GB of files in front of the free
+ * space, in the middle of the first press of REC (the next ones took 59 ms:
+ * FatFs keeps where it stopped). Do that search now, once, with a small
+ * file, while nobody is waiting. */
+static FIL warm_file;
+static void warm_up_allocation(void) {
+    uint32_t t0 = to_ms_since_boot(get_absolute_time());
+    if (f_open(&warm_file, CAPTURE_DIR "/~WARM.TMP", FA_WRITE | FA_CREATE_ALWAYS) == FR_OK) {
+        f_expand(&warm_file, 1u << 20, 1);
+        f_close(&warm_file);
+        f_unlink(CAPTURE_DIR "/~WARM.TMP");
+    }
+    printf("free space searched in %lu ms\n", (unsigned long)(to_ms_since_boot(get_absolute_time()) - t0));
+}
+
 static void try_mount(void) {
     if (sd_init() != 0 || f_mount(&fs, "", 1) != FR_OK) {
         card_error = sd_present();
@@ -183,6 +199,7 @@ static void try_mount(void) {
     card_error = false;
     printf("SD card: %lu MB, next SHOT%04u / VID%04u\n",
            (unsigned long)(sd_sectors() / 2048u), next_shot, next_vid);
+    warm_up_allocation();
 }
 
 static void unmount(void) {
