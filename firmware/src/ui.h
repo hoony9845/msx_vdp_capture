@@ -13,8 +13,9 @@
  *   MSX / 9968 / 9990 (blue, top left): the VDP being captured
  *
  * VDP select DIP switch (SW3, top left, ON = closed):
- *   all OFF      : the MSX's own VDP at port= of CAPTURE.INI; without that
- *                  line a V9968 at 98h, as with 3 (main.c wanted_chip)
+ *   all OFF      : chip= of CAPTURE.INI: 1 the V9968 at 98h (as with 3), 2 the
+ *                  V9990, 3 the V9968 at 88h (as with 1); no line: 1
+ *                  (main.c wanted_chip)
  *   1 (9968)     : V9968 cartridge (88h, or chip_port= in CAPTURE.INI)
  *   3 (98h)      : V9968 at the MSX VDP's ports (MSX2++ built-in, or the
  *                  cartridge set to 98h), with or without 1

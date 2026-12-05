@@ -11,8 +11,8 @@
 typedef struct {
     int      chip_port;         /* chip_port=auto  external chip's base port, -1 = auto
                                    (the chip itself comes from the DIP switch) */
-    uint8_t  vdp_port;          /* port=98      MSX VDP base port (hex) */
-    bool     port_set;          /* port= is in CAPTURE.INI (else: all DIP switches off means 98h) */
+    uint8_t  vdp_port;          /* the MSX VDP's base port: 98h, fixed */
+    uint8_t  chip;              /* chip=1  all DIP switches off: 1 V9968 at 98h (built in), 2 V9990, 3 V9968 at 88h (cartridge) */
     int      vdp_type;          /* vdp=auto     auto | tms9918 */
     int      palette;           /* palette=auto auto | msx2 | tms */
     unsigned width;             /* width=auto   0 (auto) | 256 | 512 */
