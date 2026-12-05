@@ -10,7 +10,8 @@
  *   REC (red)      : on = recording, blinking = recording but frames are
  *                    being dropped (SD card too slow)
  *   SD (yellow)    : SD card access
- *   MSX / 9968 / 9990 (blue, top left): the VDP being captured
+ *   MSX / 9968 / 9990 (blue, top left): the VDP being captured, the same as the
+ *                    switch's silkscreen: 3 (98h) lights MSX, 1 (88h) 9968, 2 9990
  *
  * VDP select DIP switch (SW3, top left, ON = closed):
  *   all OFF      : chip= of CAPTURE.INI, the number of the switch above

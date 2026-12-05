@@ -192,6 +192,14 @@ static uint32_t __not_in_flash_func(audio_now)(void *ctx) {
 static uint8_t followed_port;       /* base port of the chip followed */
 static int followed_ctrl;
 
+/* The V9968 at the MSX VDP's ports (98h, DIP 3) is the MSX's own VDP: it
+ * gets the MSX LED and name. The V9968 core follows it, but the cartridge's
+ * silkscreen says 98h. */
+static bool is_msx_vdp(void) {
+    return snoop.chip == SNOOP_CHIP_MSX ||
+           (snoop.chip == SNOOP_CHIP_V9968 && (followed_port & 0xF8) == (config.vdp_port & 0xF8));
+}
+
 /* The chip the DIP switch asks for (ui.h), and its base port. */
 static snoop_chip_t wanted_chip(uint8_t *port) {
     unsigned d = ui_dip();
@@ -277,8 +285,9 @@ static void usb_commands(void) {
         storage_bench();
     } else if (!strcmp(line, "stat")) {
         storage_print_status();
-        printf("%s: %lu events, frame %lu, resyncs %lu, /INT ignored %lu, acks %lu, %s, ring peak %lu, "
-               "lines dropped %lu, missed %lu, %s\n", snoop_chip_name(snoop.chip),
+        printf("%s at %02Xh: %lu events, frame %lu, resyncs %lu, /INT ignored %lu, acks %lu, %s, ring peak %lu, "
+               "lines dropped %lu, missed %lu, %s\n",
+               is_msx_vdp() ? "MSX VDP" : snoop_chip_name(snoop.chip), followed_port,
                (unsigned long)snoop.events, (unsigned long)snoop.frame, (unsigned long)snoop.resyncs,
                (unsigned long)snoop.int_ignored, (unsigned long)snoop.acks,
                bus_clock_from_slot() ? "CLOCK pin" : "timer (no CLOCK)", (unsigned long)bus_ring_peak(),
@@ -416,7 +425,7 @@ int main(void) {
         else if (bus_in_reset()) ui_set_status(STAT_MSX_OFF);
         else ui_set_status(STAT_READY);
         ui_set_rec(storage_recording(), storage_dropping());
-        ui_set_chip(snoop.chip);
+        ui_set_chip(is_msx_vdp() ? SNOOP_CHIP_MSX : snoop.chip);
     }
 }
 
