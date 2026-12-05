@@ -254,6 +254,10 @@ static void usb_commands(void) {
                (unsigned long)(cap.frames ? cap.prof_us[1] / cap.frames : 0),
                (unsigned long)(cap.frames ? cap.prof_us[2] / cap.frames : 0),
                (unsigned long)(cap.frames ? cap.prof_us[3] / cap.frames : 0), (unsigned long)cap.frames);
+        printf("render split, us per frame: background %lu, sprites %lu, composition %lu\n",
+               (unsigned long)(cap.frames ? v9968_prof_us[0] / cap.frames : 0),
+               (unsigned long)(cap.frames ? v9968_prof_us[1] / cap.frames : 0),
+               (unsigned long)(cap.frames ? v9968_prof_us[2] / cap.frames : 0));
         {
             uint32_t cw, cs, cm;
             bus_cmd_wait_stats(&cw, &cs, &cm);
@@ -281,6 +285,7 @@ int main(void) {
     config_defaults(&config);
     capture_init(&cap, pool, NULL, &enc, pool + POOL_PREV_MSX);
     cap.now_us = prof_now_us;
+    v9968_prof_now = prof_now_us;
     enc.now_us = prof_now_us;
     bus_config_t bc = { config.vdp_port, config.ctrl_port, SNOOP_VDP_AUTO, SNOOP_PAL_AUTO };
     bus_init(&bc, pool);

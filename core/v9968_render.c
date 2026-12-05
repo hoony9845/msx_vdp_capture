@@ -20,6 +20,12 @@
 
 #define LINE_MAX 512
 
+/* optional profiling (the firmware sets the clock): us in the background,
+ * the sprites, and the composition of the rest */
+uint32_t (*v9968_prof_now)(void);
+uint32_t v9968_prof_us[3];
+#define PROF(t) uint32_t t = v9968_prof_now ? v9968_prof_now() : 0
+
 static uint8_t  bg_idx[LINE_MAX];         /* palette modes: palette index */
 static uint8_t  bg_zero[LINE_MAX];        /* pixel value was 0 (transparent) */
 
@@ -591,6 +597,7 @@ V9968_HOT unsigned v9968_render_line_c15(v9968_t *v, unsigned line, uint16_t out
     unsigned dots = 256 - l.ho_l;
     bool tp = v->regs[8] & 0x20;
     bool fixed = g7_fixed(v, l.mode);       /* over YJK sprites use the palette */
+    PROF(pt0);
     if (l.mode <= V9968_MODE_G3 || l.mode == V9968_MODE_MC) render_pattern(&l, dots);
     else                                                   render_bitmap(&l, dots);
 
@@ -617,9 +624,11 @@ V9968_HOT unsigned v9968_render_line_c15(v9968_t *v, unsigned line, uint16_t out
         }
     }
 
+    PROF(pt1);
     /* sprites */
     bool any = false;
     if (!(v->regs[8] & 0x02)) render_sprites(&l, &any);
+    PROF(pt2);
     if (any) {
         bool sp3 = v9968_sp3(v);
         /* sprites ignore R#27 (vdp_sprite_makeup_pixel gets the unscrolled
@@ -651,5 +660,9 @@ V9968_HOT unsigned v9968_render_line_c15(v9968_t *v, unsigned line, uint16_t out
     /* left mask (R#25 MSK): the first 8 dots show the border */
     if (v->regs[25] & 0x02)
         for (unsigned i = 0; i < 8 * sub; i++) c[i] = (hires && (i & 1)) ? br : bl;
+    if (v9968_prof_now) {
+        uint32_t pt3 = v9968_prof_now();
+        v9968_prof_us[0] += pt1 - pt0; v9968_prof_us[1] += pt2 - pt1; v9968_prof_us[2] += pt3 - pt2;
+    }
     return n;
 }
