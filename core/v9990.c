@@ -10,19 +10,32 @@ static uint16_t palette_to_rgb565(const v9990_palette_entry_t *p) {
     return (uint16_t)((r << 11) | (g << 6) | ((g >> 4) << 5) | b);
 }
 
-void v9990_init(v9990_t *v, uint8_t *vram) {
+void v9990_init_banks(v9990_t *v, uint8_t *vram0, uint8_t *vram1) {
     memset(v, 0, sizeof(*v));
-    v->vram = vram;
-    memset(vram, 0, V9990_VRAM_SIZE);
+    v->vram = vram0;
+    v->vram1 = vram1;
+    memset(vram0, 0, V9990_VRAM_SIZE / 2);
+    memset(vram1, 0, V9990_VRAM_SIZE / 2);
     v9990_reset(v);
 }
 
+void v9990_init(v9990_t *v, uint8_t *vram) {
+    v9990_init_banks(v, vram, vram + V9990_VRAM_SIZE / 2);
+}
+
 void v9990_reset(v9990_t *v) {
-    uint8_t *vram = v->vram;
+    uint8_t *vram = v->vram, *vram1 = v->vram1;
     uint8_t sys = v->sys_ctrl;
+    void (*fetch)(const struct v9990 *, uint32_t, uint8_t *, uint32_t) = v->vram_fetch;
+    bool (*prefetch)(const struct v9990 *, uint32_t, uint8_t *, uint32_t) = v->vram_prefetch;
+    void (*prefetch_wait)(const struct v9990 *) = v->vram_prefetch_wait;
     memset(v, 0, sizeof(*v));
+    v->vram_prefetch = prefetch;
+    v->vram_prefetch_wait = prefetch_wait;
     v->vram = vram;
+    v->vram1 = vram1;
     v->sys_ctrl = sys;
+    v->vram_fetch = fetch;
     for (unsigned i = 0; i < V9990_PALETTE_ENTRIES; i++)
         v->palette_rgb565[i] = palette_to_rgb565(&v->palette[i]);
 }
@@ -114,10 +127,21 @@ static void write_reg(v9990_t *v, uint8_t reg, uint8_t data) {
     }
 }
 
+/* Registers that read back (openMSX's table, found on a real V9990 by
+ * writing 0xFF and reading): the rest read 0xFF. R#53/R#54 hold SRCH's
+ * border X (set by the command engine). */
+static const uint64_t reg_readable =
+    (1ull << 6) | (1ull << 7) | (1ull << 8) |                       /* screen mode, control */
+    (1ull << 9) | (1ull << 10) | (1ull << 11) | (1ull << 12) |      /* interrupt */
+    (1ull << 15) | (1ull << 16) |                                   /* backdrop, display adjust */
+    (0xFull << 17) | (0xFull << 21) |                               /* scroll A, B */
+    (1ull << 25) | (1ull << 26) | (1ull << 27) |                    /* sprite table, LCD, priority */
+    (1ull << 53) | (1ull << 54);                                    /* border X */
+
 static uint8_t read_reg(const v9990_t *v, uint8_t reg) {
     reg &= V9990_REGSEL_MASK;
-    /* TODO: model write-only registers and SRCH result registers. */
-    return v->regs[reg];
+    if (v->sys_ctrl & V9990_SYS_SRS) return 0xFF;       /* held in reset (openMSX) */
+    return ((reg_readable >> reg) & 1u) ? v->regs[reg] : 0xFF;
 }
 
 /* ------------------------------------------------------------------ */
@@ -202,7 +226,7 @@ V9990_HOT uint8_t v9990_read_port(v9990_t *v, uint8_t port) {
 /* ------------------------------------------------------------------ */
 
 /* Display mode from R#6/R#7 and the MCS bit of P#7 (manual 8.3). */
-v9990_display_mode_t v9990_display_mode(const v9990_t *v) {
+V9990_HOT v9990_display_mode_t v9990_display_mode(const v9990_t *v) {
     uint8_t r6 = v->regs[V9990_R_SCREEN_MODE0];
     uint8_t r7 = v->regs[V9990_R_SCREEN_MODE1];
     bool mcs = (v->sys_ctrl & V9990_SYS_MCS) != 0;
@@ -223,7 +247,7 @@ v9990_display_mode_t v9990_display_mode(const v9990_t *v) {
     }
 }
 
-v9990_color_mode_t v9990_color_mode(const v9990_t *v) {
+V9990_HOT v9990_color_mode_t v9990_color_mode(const v9990_t *v) {
     uint8_t r6 = v->regs[V9990_R_SCREEN_MODE0];
     uint8_t r13 = v->regs[V9990_R_PALETTE_CTRL];
     bool yae = (r13 & 0x20) != 0;
@@ -241,15 +265,15 @@ v9990_color_mode_t v9990_color_mode(const v9990_t *v) {
     }
 }
 
-unsigned v9990_bpp(const v9990_t *v) {
+V9990_HOT unsigned v9990_bpp(const v9990_t *v) {
     return 2u << V9990_CLRM(v->regs[V9990_R_SCREEN_MODE0]);
 }
 
-unsigned v9990_image_width(const v9990_t *v) {
+V9990_HOT unsigned v9990_image_width(const v9990_t *v) {
     return 256u << V9990_XIMM(v->regs[V9990_R_SCREEN_MODE0]);
 }
 
-unsigned v9990_display_width(const v9990_t *v) {
+V9990_HOT unsigned v9990_display_width(const v9990_t *v) {
     switch (v9990_display_mode(v)) {
     case V9990_MODE_P1: case V9990_MODE_B1: return 256;
     case V9990_MODE_B2: return 384;
@@ -261,7 +285,7 @@ unsigned v9990_display_width(const v9990_t *v) {
     }
 }
 
-unsigned v9990_display_height(const v9990_t *v) {
+V9990_HOT unsigned v9990_display_height(const v9990_t *v) {
     unsigned h;
     switch (v9990_display_mode(v)) {
     case V9990_MODE_B5: return 400;
@@ -280,13 +304,14 @@ unsigned v9990_display_height(const v9990_t *v) {
 /* Video timing events                                                 */
 /* ------------------------------------------------------------------ */
 
-void v9990_video_vblank_start(v9990_t *v) {
+V9990_HOT void v9990_video_vblank_start(v9990_t *v) {
     V9990_SET_BITS(v->status, V9990_ST_VR);
     V9990_SET_BITS(v->int_flags, V9990_INT_VI);
 }
 
-void v9990_video_vblank_end(v9990_t *v) {
+V9990_HOT void v9990_video_vblank_end(v9990_t *v) {
     /* new frame: line counters restart, high scroll bytes are latched */
+    v->frame++;
     v->cur_line = 0;
     v->line_offset_a = 0;
     v->line_offset_b = 0;
@@ -297,10 +322,17 @@ void v9990_video_vblank_end(v9990_t *v) {
         V9990_XOR_BITS(v->status, V9990_ST_EO);
 }
 
-void v9990_video_line_start(v9990_t *v, unsigned line) {
+V9990_HOT void v9990_video_line_start(v9990_t *v, unsigned line) {
     v->cur_line = (uint16_t)line;
+    /* Line interrupt: at line R#10-R#11 (bits 9-0), or every line with
+     * R#11 bit 7; R#12 bits 3-0 delay it 64 * 2 (MCS: 3) clocks a step
+     * into the line (openMSX). Lines are the only time unit here: the
+     * delay is rounded down to whole lines of 1368 clocks. (HR is the
+     * video driver's.) */
     unsigned il = v->regs[V9990_R_INT_LINE_LO] |
                   ((v->regs[V9990_R_INT_LINE_HI] & 0x03u) << 8);
-    /* TODO: IEHM / horizontal position (R#12), HR status bit */
-    if (line == il) V9990_SET_BITS(v->int_flags, V9990_INT_HI);
+    unsigned ticks = (v->regs[V9990_R_INT_X] & 0x0Fu) * 64u *
+                     ((v->sys_ctrl & V9990_SYS_MCS) ? 3u : 2u);
+    if ((v->regs[V9990_R_INT_LINE_HI] & 0x80) || line == il + ticks / 1368u)
+        V9990_SET_BITS(v->int_flags, V9990_INT_HI);
 }

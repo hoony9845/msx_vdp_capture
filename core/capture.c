@@ -26,6 +26,7 @@ void capture_set_chip(capture_t *c, const snoop_t *live, uint8_t *vram, uint8_t 
     if (c->chip == SNOOP_CHIP_V9990) {
         c->gshadow = live->gfx;
         c->gshadow.vram = vram;
+        c->gshadow.vram1 = vram + V9990_VRAM_SIZE / 2;          /* the V9990's 512KB in one piece */
     } else {
         c->shadow = live->vdp;
         c->shadow.vram = vram;
@@ -178,6 +179,7 @@ static CAPTURE_HOT void rgb565_to_c15(uint16_t *p, unsigned n) {
 static CAPTURE_HOT void gfx_line(capture_t *c, const snoop_line_t *l, bool shot) {
     v9990_t *g = &c->gshadow;
     snoop_apply_line_gfx(g, l);
+    if (l->line == 0) g->frame++;       /* the renderer's name table cache goes by frame */
     unsigned y = l->line;
     uint16_t bd = v9990_backdrop_rgb565(g);
     rgb565_to_c15(&bd, 1);

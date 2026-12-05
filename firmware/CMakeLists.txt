@@ -47,6 +47,7 @@ pico_generate_pio_header(msx_vdp_capture ${CMAKE_CURRENT_LIST_DIR}/src/audio.pio
 target_include_directories(msx_vdp_capture PRIVATE src ${CORE_DIR} ${FATFS_DIR})
 target_compile_definitions(msx_vdp_capture PRIVATE
     PICO_STDIO_USB_CONNECT_WAIT_TIMEOUT_MS=0
+    V9990_EXTERNAL_BUFFERS=1       # the V9990 renderer's buffers live in the pool (main.c)
 )
 target_compile_options(msx_vdp_capture PRIVATE -Wall -Wextra -Wno-unused-parameter -O2)
 set_source_files_properties(${FATFS_DIR}/ff.c ${FATFS_DIR}/ffunicode.c PROPERTIES COMPILE_OPTIONS "-w")

@@ -58,13 +58,20 @@ typedef struct {
     uint16_t remaining_x, remaining_y;
     uint16_t data_word;     /* LMMC/LMCM 16bpp byte assembly */
     uint8_t  data_phase;
-    uint32_t src_addr;      /* CMMM: linear source byte address */
+    uint32_t src_addr;      /* CMMM, BMXL, BMLL: linear source byte address */
+    uint32_t dst_addr;      /* BMLX, BMLL: linear destination byte address */
+    uint32_t count;         /* BMLL: bytes (16bpp: words) left */
     uint8_t  bits;          /* CMMM: current character byte */
     uint8_t  bits_left;     /* CMMM: bits left in `bits` */
+    bool     end_after_read;    /* LMCM, POINT: the latched byte is the last */
 } v9990_cmd_state_t;
 
 typedef struct v9990 {
-    uint8_t  *vram;         /* 512KB, physical layout (see v9990_vram.h) */
+    /* VRAM in physical layout (see v9990_vram.h), as two 256KB banks:
+     * physical 0x00000-0x3FFFF (VRAM0) and 0x40000-0x7FFFF (VRAM1). They
+     * may live in different memories (the firmware keeps VRAM0 in SRAM). */
+    uint8_t  *vram;         /* VRAM0 */
+    uint8_t  *vram1;        /* VRAM1 (vram + 0x40000 when contiguous) */
 
     uint8_t  regs[V9990_NUM_REGS];
     uint8_t  reg_select;    /* P#4 */
@@ -90,10 +97,23 @@ typedef struct v9990 {
      * according to openMSX); the high bytes are latched per frame. */
     volatile uint16_t line_offset_a, line_offset_b;
     uint8_t  scroll_ay_high, scroll_by_high;
+    volatile uint32_t frame;          /* counts vblank ends (renderer caches) */
+
+    /* Optional (kept by v9990_reset): copy `len` bytes of physical VRAM
+     * from `phys` to `dst`. The bitmap renderer fetches each row with it,
+     * so a platform with slow VRAM can use bulk transfers. NULL = memcpy. */
+    void (*vram_fetch)(const struct v9990 *v, uint32_t phys, uint8_t *dst, uint32_t len);
+    /* Optional (kept by v9990_reset): start copying `len` bytes of physical
+     * VRAM from `phys` to `dst` in the background (false = not started),
+     * and wait for that copy. The bitmap renderer uses them to fetch the
+     * next line's row while it decodes the current one. */
+    bool (*vram_prefetch)(const struct v9990 *v, uint32_t phys, uint8_t *dst, uint32_t len);
+    void (*vram_prefetch_wait)(const struct v9990 *v);
 } v9990_t;
 
 /* ---- lifecycle ---- */
-void v9990_init(v9990_t *v, uint8_t *vram);
+void v9990_init(v9990_t *v, uint8_t *vram);   /* contiguous 512KB */
+void v9990_init_banks(v9990_t *v, uint8_t *vram0, uint8_t *vram1);
 void v9990_reset(v9990_t *v);
 
 /* ---- bus interface (port = low nibble 0..15) ---- */
@@ -124,6 +144,10 @@ void v9990_video_line_start(v9990_t *v, unsigned line);  /* display line 0.. */
 /* ---- rendering ---- */
 /* Render display line `line` into `out` as RGB565, `out_width` pixels wide
  * (the image is scaled/centered to fit, border = backdrop color). */
+/* Work buffers of the renderer: with V9990_EXTERNAL_BUFFERS (the firmware) they
+ * must be set before rendering (v9990_render_buffers_size bytes). */
+extern const unsigned v9990_render_buffers_size;
+void v9990_render_set_buffers(void *mem);
 V9990_HOT void v9990_render_line(const v9990_t *v, unsigned line,
                                  uint16_t *out, unsigned out_width);
 uint16_t v9990_backdrop_rgb565(const v9990_t *v);
@@ -135,5 +159,14 @@ void v9990_cmd_start(v9990_t *v);
 V9990_HOT bool v9990_cmd_step(v9990_t *v, unsigned budget);
 void v9990_cmd_write_data(v9990_t *v, uint8_t data);
 uint8_t v9990_cmd_read_data(v9990_t *v);
+/* When set, v9990_cmd_step returns early (after a minimum run) once the
+ * word it points to changes: the firmware points it at the bus event
+ * ring's write position, so commands run in long slices yet events wait
+ * little. v9990_cmd_reference forces the per-dot code (tests). */
+extern const volatile uint32_t *v9990_cmd_watch;
+extern bool v9990_cmd_reference;
+/* The running command takes a fast path, which watches v9990_cmd_watch
+ * (the firmware hands it a long slice then). */
+bool v9990_cmd_fast(const v9990_t *v);
 
 #endif

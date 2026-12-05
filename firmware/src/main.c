@@ -50,6 +50,9 @@
 #define POOL_SIZE      (V9968_VRAM_SIZE_V58 + VIDENC_MAX_W * CAPTURE_VIDEO_H)
 static_assert(POOL_GEO_SIZE + VIDENC_MAX_W * CAPTURE_VIDEO_H <= POOL_SIZE, "pool: V9968");
 static_assert(VIDENC_MAX_W * VIDENC_MAX_H <= POOL_SIZE, "pool: V9990");
+/* The V9990 renderer's work buffers: in the pool behind the previous frame
+ * (the V9990 does not use the rest of it) */
+#define POOL_V9990_BUFS ((VIDENC_MAX_W * VIDENC_MAX_H + 63u) & ~63u)
 static uint8_t pool[POOL_SIZE] __attribute__((aligned(64)));
 static videnc_t enc;
 static capture_t cap;
@@ -233,12 +236,16 @@ static snoop_chip_t wanted_chip(uint8_t *port) {
  * it, software that uses it loads later). A V9968 at the MSX VDP's own
  * ports (MSX2++ built-in, or the cartridge set to 98h) is the MSX's VDP:
  * it takes over the state. */
+static void halt(const char *why);
+
 static void select_chip(snoop_chip_t chip, uint8_t port) {
     uint8_t *vram = storage_layout(chip), *prev;
     geo3d_t *geo = NULL;
     switch (chip) {
     case SNOOP_CHIP_V9990:
         prev = pool;
+        if (POOL_V9990_BUFS + v9990_render_buffers_size > POOL_SIZE) halt("pool: V9990 render buffers");
+        v9990_render_set_buffers(pool + POOL_V9990_BUFS);
         break;
     case SNOOP_CHIP_V9968:
         geo = (geo3d_t *)pool;
