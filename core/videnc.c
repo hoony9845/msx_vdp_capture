@@ -219,7 +219,10 @@ static VIDENC_HOT void flush_skipped(videnc_t *e) {
 static VIDENC_HOT void put_row(videnc_t *e, unsigned y) {
     uint8_t *ref = e->prev + y * e->w;
     uint8_t tmp[VIDENC_ROW_MAX(VIDENC_MAX_W)];
+    uint32_t t0 = e->now_us ? e->now_us() : 0;
     unsigned n = encode_row(tmp, e->cur, e->key ? NULL : ref, e->w);
+    uint32_t t1 = e->now_us ? e->now_us() : 0;
+    e->prof_us[1] += t1 - t0;
     if (n == 2) {                   /* unchanged (delta frame) */
         e->skipped++;
         return;
@@ -227,8 +230,11 @@ static VIDENC_HOT void put_row(videnc_t *e, unsigned y) {
     e->changed = true;
     flush_skipped(e);
     e->pos -= n;
+    uint32_t t2 = e->now_us ? e->now_us() : 0;
     memcpy(e->out + e->pos, tmp, n);
+    uint32_t t3 = e->now_us ? e->now_us() : 0;
     memcpy(ref, e->cur, e->w);
+    if (e->now_us) e->prof_us[2] += t3 - t2;
 }
 
 /* rows the caller skipped: unchanged, or re-mapped on a key frame */
@@ -248,6 +254,7 @@ static VIDENC_HOT void fill_missing(videnc_t *e, unsigned upto) {
 VIDENC_HOT void videnc_row(videnc_t *e, unsigned y, const uint16_t *c15, unsigned n) {
     if (y >= e->h || y < e->next_row) return;
     fill_missing(e, y);
+    uint32_t tm = e->now_us ? e->now_us() : 0;
     unsigned w = e->w;
     /* a run of one colour is mapped once */
     uint32_t pc = 0x10000u;                  /* no colour */
@@ -264,6 +271,7 @@ VIDENC_HOT void videnc_row(videnc_t *e, unsigned y, const uint16_t *c15, unsigne
     }
 #undef MAP_RUN
     e->next_row = y + 1;
+    if (e->now_us) e->prof_us[0] += e->now_us() - tm;
     put_row(e, y);
 }
 

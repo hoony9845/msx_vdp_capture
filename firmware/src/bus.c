@@ -51,6 +51,8 @@ static int dma_ring;
 static uint clk_slice;
 static volatile uint8_t ctrl_command;
 static volatile uint32_t ring_peak;
+/* events held back for the command engine (snoop_io_must_wait) */
+static volatile uint32_t cmd_waits, cmd_wait_us_sum, cmd_wait_us_max;
 static volatile bool in_reset;
 
 /* chip switch request from core0 (bus_set_chip) */
@@ -221,6 +223,11 @@ uint8_t bus_take_ctrl_command(void) {
 
 bool bus_clock_from_slot(void) { return use_pin; }
 uint32_t bus_ring_peak(void) { return ring_peak; }
+void bus_cmd_wait_stats(uint32_t *n, uint32_t *sum_us, uint32_t *max_us) {
+    *n = cmd_waits;
+    *sum_us = cmd_wait_us_sum;
+    *max_us = cmd_wait_us_max;
+}
 bool bus_in_reset(void) { return in_reset; }
 
 /* ---- core1 loop ------------------------------------------------------ */
@@ -232,6 +239,8 @@ static inline uint32_t __not_in_flash_func(ring_head)(void) {
 void __not_in_flash_func(bus_core1_main)(void) {
     uint32_t tail = ring_head();
     bool int_prev = false;
+    bool waiting = false;
+    uint32_t wait_t0 = 0;
 
     for (;;) {
         if (chip_req_pending) take_chip_request();
@@ -259,8 +268,15 @@ void __not_in_flash_func(bus_core1_main)(void) {
                 if ((port & vdp_mask) == vdp_base) {
                     unsigned off = port & (uint8_t)~vdp_mask;
                     if (snoop_io_must_wait(&snoop, off, rd, data)) {
+                        if (!waiting) { waiting = true; wait_t0 = time_us_32(); cmd_waits++; }
                         snoop_cmd_catch_up(&snoop, CATCH_UP_BUDGET);
                         break;                  /* same event again next pass */
+                    }
+                    if (waiting) {
+                        uint32_t w = time_us_32() - wait_t0;
+                        waiting = false;
+                        cmd_wait_us_sum += w;
+                        if (w > cmd_wait_us_max) cmd_wait_us_max = w;
                     }
                     snoop_io(&snoop, off, rd, data);
                 } else if (wr && (int)port == ctrl_port) {

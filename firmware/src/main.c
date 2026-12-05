@@ -52,6 +52,7 @@ static_assert(VIDENC_MAX_W * VIDENC_MAX_H <= POOL_SIZE, "pool: V9990");
 static uint8_t pool[POOL_SIZE] __attribute__((aligned(64)));
 static videnc_t enc;
 static capture_t cap;
+static uint32_t __not_in_flash_func(prof_now_us)(void) { return timer_hw->timerawl; }
 
 /* Slow the flash down before raising clk_sys (must run from RAM). */
 static void __not_in_flash_func(set_flash_divisor)(uint32_t clkdiv, uint32_t rxdelay) {
@@ -194,6 +195,23 @@ static void usb_commands(void) {
                        (unsigned long)(line_cost[k].sum / line_cost[k].n),
                        (unsigned long)(line_cost[k].sum * 10u / line_cost[k].n % 10u),
                        (unsigned long)line_cost[k].max);
+        printf("encode split, us per frame: colour map %lu, row coding %lu, copy to slot %lu\n",
+               (unsigned long)(cap.frames ? enc.prof_us[0] / cap.frames : 0),
+               (unsigned long)(cap.frames ? enc.prof_us[1] / cap.frames : 0),
+               (unsigned long)(cap.frames ? enc.prof_us[2] / cap.frames : 0));
+        printf("us per frame (avg): apply %lu, render %lu, encode %lu, frame end %lu (profiled lines of %lu frames)\n",
+               (unsigned long)(cap.frames ? cap.prof_us[0] / cap.frames : 0),
+               (unsigned long)(cap.frames ? cap.prof_us[1] / cap.frames : 0),
+               (unsigned long)(cap.frames ? cap.prof_us[2] / cap.frames : 0),
+               (unsigned long)(cap.frames ? cap.prof_us[3] / cap.frames : 0), (unsigned long)cap.frames);
+        {
+            uint32_t cw, cs, cm;
+            bus_cmd_wait_stats(&cw, &cs, &cm);
+            printf("command engine waits: %lu (total %lu us, longest %lu us); encoded %lu frames, "
+                   "avg %lu bytes, largest %lu bytes\n", (unsigned long)cw, (unsigned long)cs,
+                   (unsigned long)cm, (unsigned long)cap.frames,
+                   (unsigned long)(cap.frames ? cap.enc_bytes / cap.frames : 0), (unsigned long)cap.enc_max);
+        }
         printf("audio: %s, %lu samples received\n", audio_active() ? "ADC running" : "no ADC signal",
                (unsigned long)audio_count());
         const uint8_t *r = snoop.chip == SNOOP_CHIP_V9990 ? snoop.gfx.regs : snoop.vdp.regs;
@@ -212,6 +230,8 @@ int main(void) {
     /* the bus first: the MSX BIOS starts talking to the VDP right away */
     config_defaults(&config);
     capture_init(&cap, pool, NULL, &enc, pool + POOL_PREV_MSX);
+    cap.now_us = prof_now_us;
+    enc.now_us = prof_now_us;
     bus_config_t bc = { config.vdp_port, config.ctrl_port, SNOOP_VDP_AUTO, SNOOP_PAL_AUTO };
     bus_init(&bc, pool);
     followed_port = config.vdp_port;

@@ -55,6 +55,8 @@ typedef struct {
     /* frame being encoded */
     uint8_t *out;
     uint32_t cap, pos;              /* data = out[pos .. cap) */
+    uint32_t (*now_us)(void);       /* optional profiling: us in colour mapping, row coding, slot copy */
+    uint32_t prof_us[3];
     unsigned next_row;
     unsigned skipped;               /* unchanged rows not written yet */
     bool     key, changed, remap;

@@ -28,6 +28,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "avi.h"
 #include "capture.h"
 #include "png.h"
@@ -91,6 +92,8 @@ static FILE *avi_map;               /* <out_dir>/avi_map.txt: shot -> AVI frame 
 static uint32_t last_avi_frame;     /* AVI frame of the last whole picture */
 static char pending_shot[128];
 static const char *out_dir;
+static double cost_sum, cost_max;
+static unsigned long cost_n;
 static bool shot_next;          /* --shot-next: the frame after the trace position */
 static void write_shot(const char *dir, const char *name);
 
@@ -98,7 +101,16 @@ static void on_line(void *ctx, snoop_t *s, unsigned line) {
     (void)ctx;
     snoop_line_t l;
     snoop_capture_line(s, line, &l);
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
     capture_line(&cap, &l);
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    if (recording) {                    /* host cost of a line while recording (--cost) */
+        double us = (double)(t1.tv_sec - t0.tv_sec) * 1e6 + (double)(t1.tv_nsec - t0.tv_nsec) / 1e3;
+        cost_sum += us;
+        cost_n++;
+        if (us > cost_max) cost_max = us;
+    }
     if (cap.shot == SHOT_READY) {
         last_avi_frame = avi.frames ? avi.frames - 1 : 0;
         last_w = capture_shot_width(&cap);
@@ -315,5 +327,8 @@ int main(int argc, char **argv) {
     printf("%s: events %u, frames %u, resyncs %u, int ignored %u, acks %u, cmd waits %u, lines missed %u\n",
            snoop_chip_name(chip), snoop.events, snoop.frame, snoop.resyncs, snoop.int_ignored, snoop.acks,
            waits, cap.lines_missed);
+    if (cost_n)
+        printf("host cost of a line while recording: avg %.2f us, max %.1f us (%lu lines)\n",
+               cost_sum / (double)cost_n, cost_max, cost_n);
     return 0;
 }

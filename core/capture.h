@@ -79,6 +79,10 @@ typedef struct {
     capture_slot_t *slot;            /* frame being encoded */
     unsigned lost;
     bool     in_frame;               /* line 0 of this frame was seen */
+    uint32_t enc_bytes, enc_max;     /* encoded video bytes over all frames, largest frame */
+    /* optional profiling (firmware sets now_us): time in each stage of capture_line, us */
+    uint32_t (*now_us)(void);
+    uint32_t prof_us[4];             /* apply line, render, encode row, frame end */
     unsigned last_line;
     unsigned last_height;
     uint16_t border;

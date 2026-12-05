@@ -90,6 +90,7 @@ static CAPTURE_HOT void frame_start(capture_t *c, const snoop_line_t *l) {
     case REC_START:
         c->rec_audio_start = audio;
         videnc_init(c->enc, c->vw, c->vh, c->enc_prev, c->key_interval);
+        c->enc->now_us = c->now_us;
         c->div_count = 0;
         c->lost = 0;
         c->frames = c->lost_total = 0;
@@ -144,6 +145,8 @@ static CAPTURE_HOT void frame_end(capture_t *c, const snoop_line_t *l) {
     s->pal_count = (uint16_t)f.pal_count;
     if (f.pal_count) memcpy(&s->pal[f.pal_first], &f.pal[f.pal_first], f.pal_count * 2u);
     c->frames++;
+    c->enc_bytes += f.len;
+    if (f.len > c->enc_max) c->enc_max = f.len;
     c->slot_put(c->ctx, s);
 }
 
@@ -213,7 +216,9 @@ CAPTURE_HOT void capture_line(capture_t *c, const snoop_line_t *l) {
     }
     c->last_line = l->line;
     if (l->line >= l->height) {
+        uint32_t t = c->now_us ? c->now_us() : 0;
         frame_end(c, l);
+        if (c->now_us) c->prof_us[3] += c->now_us() - t;
         return;
     }
 
@@ -224,14 +229,19 @@ CAPTURE_HOT void capture_line(capture_t *c, const snoop_line_t *l) {
         gfx_line(c, l, shot);
         return;
     }
+    uint32_t t0 = c->now_us ? c->now_us() : 0;
     snoop_apply_line(&c->shadow, l);
     if (c->chip == SNOOP_CHIP_V9968 && v9968_epal(&c->shadow))
         memcpy(&c->shadow.palette[16], &c->live->palette[16], 240 * 2);
     v9968_t *v = &c->shadow;
     bool il = v9968_display_height(v) > l->height;     /* interlaced picture */
     unsigned dl = il ? 2u * l->line : l->line;
+    uint32_t t1 = c->now_us ? c->now_us() : 0;
     unsigned n = v9968_render_line_c15(v, dl, c->row[0]);
     c->border = v9968_border_c15(v);
+    uint32_t t2 = c->now_us ? c->now_us() : 0;
+    c->prof_us[0] += t1 - t0;
+    c->prof_us[1] += t2 - t1;
 
     if (shot) {
         unsigned lines = il ? 2 : 1;
@@ -257,5 +267,6 @@ CAPTURE_HOT void capture_line(capture_t *c, const snoop_line_t *l) {
         if (l->line == 0)
             for (unsigned y = 0; y < off; y++) videnc_fill_row(c->enc, y, c->border);
         videnc_row(c->enc, off + l->line, c->row[0], n);
+        if (c->now_us) c->prof_us[2] += c->now_us() - t2;
     }
 }
