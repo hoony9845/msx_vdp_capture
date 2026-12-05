@@ -93,6 +93,12 @@ static void print_last_reset(const char *what) {
                what, (unsigned long)(last_reset[0] & 0xFFFFu), (unsigned long)last_reset[1],
                (long)(int32_t)(last_reset[2] - last_reset[3]) / 1000);
 }
+/* Lines that took more than SLOW_LINE_US in capture_line: how many (a frame's
+ * first line, its last, any other), and the last few with the time in each
+ * stage (apply, render, encode, frame end) */
+#define SLOW_LINE_US 400u
+static struct { uint16_t line, height; uint32_t dt, st[4]; } slow_ev[8];
+static volatile uint32_t slow_n, slow_cat[3], slow_us[3];
 static uint32_t frame_busy_us;
 static bool shedding;
 static volatile uint32_t frames_shed, lines_shed;
@@ -120,9 +126,20 @@ static void __not_in_flash_func(line_irq)(void) {
             continue;
         }
         unsigned enc_frame = cap.slot != NULL || cap.shot == SHOT_CAPTURING;
+        uint32_t st0[4] = { cap.prof_us[0], cap.prof_us[1], cap.prof_us[2], cap.prof_us[3] };
         uint32_t t0 = time_us_32();
         capture_line(&cap, l);
         uint32_t dt = time_us_32() - t0;
+        if (dt > SLOW_LINE_US && enc_frame) {
+            unsigned k = l->line == 0 ? 0 : (l->line + 1u >= l->height ? 1 : 2);
+            slow_cat[k]++;
+            slow_us[k] += dt;
+            unsigned i = slow_n++ & 7u;
+            slow_ev[i].line = (uint16_t)l->line;
+            slow_ev[i].height = (uint16_t)l->height;
+            slow_ev[i].dt = dt;
+            for (unsigned s = 0; s < 4; s++) slow_ev[i].st[s] = cap.prof_us[s] - st0[s];
+        }
         frame_busy_us += dt;
         if (!shedding && cap.slot && cap.shot != SHOT_CAPTURING &&
             frame_busy_us > (snoop_pal_timing(&snoop) ? 19950u : 16683u) * SHED_BUDGET_PERCENT / 100u) {
@@ -254,6 +271,16 @@ static void usb_commands(void) {
                (unsigned long)(cap.frames ? cap.prof_us[1] / cap.frames : 0),
                (unsigned long)(cap.frames ? cap.prof_us[2] / cap.frames : 0),
                (unsigned long)(cap.frames ? cap.prof_us[3] / cap.frames : 0), (unsigned long)cap.frames);
+        printf("slow lines (> %u us in a recorded frame): %lu; first line %lu (%lu us), last line %lu (%lu us), others %lu (%lu us)\n",
+               SLOW_LINE_US, (unsigned long)slow_n, (unsigned long)slow_cat[0], (unsigned long)slow_us[0],
+               (unsigned long)slow_cat[1], (unsigned long)slow_us[1], (unsigned long)slow_cat[2],
+               (unsigned long)slow_us[2]);
+        for (unsigned k = 0; k < 8 && k < slow_n; k++) {
+            unsigned i = (slow_n - 1u - k) & 7u;
+            printf("  line %u/%u: %lu us = apply %lu, render %lu, encode %lu, frame end %lu\n", slow_ev[i].line,
+                   slow_ev[i].height, (unsigned long)slow_ev[i].dt, (unsigned long)slow_ev[i].st[0],
+                   (unsigned long)slow_ev[i].st[1], (unsigned long)slow_ev[i].st[2], (unsigned long)slow_ev[i].st[3]);
+        }
         printf("render split, us per frame: background %lu, sprites %lu, composition %lu\n",
                (unsigned long)(cap.frames ? v9968_prof_us[0] / cap.frames : 0),
                (unsigned long)(cap.frames ? v9968_prof_us[1] / cap.frames : 0),
