@@ -66,6 +66,8 @@ static void __not_in_flash_func(slot_put)(void *ctx, capture_slot_t *s) {
     ready_head++;
 }
 
+unsigned __not_in_flash_func(storage_slots_free)(void) { return (unsigned)(free_head - free_tail); }
+
 static void slot_free(capture_slot_t *s) {
     free_q[free_head % MAX_SLOTS] = s;
     __compiler_memory_barrier();

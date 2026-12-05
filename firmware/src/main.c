@@ -86,6 +86,12 @@ static struct { uint32_t n, sum, max; } line_cost[2];
  * long as the queue is not backing up: the frames after it (a video of 24
  * fps changes the picture every 2.5th frame) are cheap and catch up. */
 #define SHED_BACKLOG 128u
+/* ... unless the writer falls behind (few free slots): the main loop that
+ * writes them gets its time only between the lines. A picture that costs a
+ * whole frame period (SCREEN 7 scrolling: 92 us a line) took all of it, and
+ * 17% of the frames were lost for want of a slot. */
+#define SHED_LOW_SLOTS 12u
+#define SHED_BUDGET_LOW_PERCENT 75u
 static uint32_t last_reset[4];      /* diag.h: what the registers held after a watchdog restart */
 static bool last_reset_valid;
 static void print_last_reset(const char *what) {
@@ -154,7 +160,8 @@ static void __not_in_flash_func(line_irq)(void) {
         }
         frame_busy_us += dt;
         if (!shedding && cap.slot && cap.shot != SHOT_CAPTURING &&
-            (frame_busy_us > (snoop_pal_timing(&snoop) ? 19950u : 16683u) * SHED_BUDGET_PERCENT / 100u ||
+            (frame_busy_us > (snoop_pal_timing(&snoop) ? 19950u : 16683u) *
+                             (storage_slots_free() < SHED_LOW_SLOTS ? SHED_BUDGET_LOW_PERCENT : SHED_BUDGET_PERCENT) / 100u ||
              q->head - q->tail > SHED_BACKLOG)) {
             shedding = true;
             frames_shed++;

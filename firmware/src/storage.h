@@ -23,6 +23,7 @@ uint32_t *storage_init(capture_t *cap, uint8_t *psram, size_t psram_size, uint32
 void storage_poll(void);
 
 bool storage_mounted(void);
+unsigned storage_slots_free(void);   /* free frame slots (the interrupt may call it) */
 bool storage_error(void);
 bool storage_recording(void);
 bool storage_dropping(void);         /* frames lost in the last second */
