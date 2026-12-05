@@ -194,7 +194,7 @@ static void try_mount(void) {
     config_load(CAPTURE_DIR "/CAPTURE.INI");
     snoop.vdp_type = (snoop_vdp_t)config.vdp_type;
     snoop.palette_mode = (snoop_palette_t)config.palette;
-    /* ports (chip=, chip_port=, ctrl_port=): main.c applies them */
+    /* ports (chip=, ctrl_port=): main.c applies them */
     next_shot = highest("SHOT*.PNG", 4) + 1;
     next_vid = highest("VID*.AVI", 3) + 1;
     mounted = true;

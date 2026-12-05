@@ -21,9 +21,6 @@ static const char default_ini[] =
     ";   chip=2  V9990 cartridge\r\n"
     ";   chip=3  V9968 built into the MSX (MSX2++), at 98h\r\n"
     "chip=3\r\n"
-    "; I/O port of the external chip (hex), for chip=1 / 2 or switch 1 / 2:\r\n"
-    "; auto = 60 (V9990) / 88 (V9968)\r\n"
-    "chip_port=auto\r\n"
     "; auto (V9938/V9958, also right for most MSX1 software) or tms9918\r\n"
     "vdp=auto\r\n"
     "; auto: TMS9918 colours until software sets the palette (MSX1), else the\r\n"
@@ -47,7 +44,6 @@ static const char default_ini[] =
     "audio=stereo\r\n";
 
 void config_defaults(config_t *c) {
-    c->chip_port = -1;
     c->vdp_port = 0x98;
     c->chip = 3;
     c->vdp_type = SNOOP_VDP_AUTO;
@@ -68,9 +64,7 @@ static char *trim(char *s) {
 }
 
 static void set(config_t *c, const char *k, const char *v) {
-    if (!strcmp(k, "chip_port")) {
-        c->chip_port = !strcmp(v, "auto") || !*v ? -1 : (int)(strtoul(v, NULL, 16) & 0xFF);
-    } else if (!strcmp(k, "chip")) {
+    if (!strcmp(k, "chip")) {
         unsigned n = (unsigned)strtoul(v, NULL, 10);
         c->chip = (n == 1 || n == 2) ? (uint8_t)n : 3;
     } else if (!strcmp(k, "vdp")) {
@@ -92,10 +86,6 @@ static void set(config_t *c, const char *k, const char *v) {
     } else if (!strcmp(k, "ctrl_port")) {
         c->ctrl_port = !strcmp(v, "none") || !*v ? -1 : (int)strtoul(v, NULL, 16);
     }
-}
-
-uint8_t config_chip_port(const config_t *c, int chip) {
-    return c->chip_port >= 0 ? (uint8_t)c->chip_port : snoop_default_port((snoop_chip_t)chip);
 }
 
 void config_load(const char *path) {

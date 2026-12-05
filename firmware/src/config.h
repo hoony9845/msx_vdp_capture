@@ -9,8 +9,6 @@
 #include <stdint.h>
 
 typedef struct {
-    int      chip_port;         /* chip_port=auto  external chip's base port, -1 = auto
-                                   (the chip itself comes from the DIP switch) */
     uint8_t  vdp_port;          /* the MSX VDP's base port: 98h, fixed */
     uint8_t  chip;              /* chip=3  all DIP switches off: as the DIP switch of that number: 1 V9968 at 88h, 2 V9990, 3 V9968 at 98h */
     int      vdp_type;          /* vdp=auto     auto | tms9918 */
@@ -30,7 +28,4 @@ extern config_t config;
 void config_defaults(config_t *c);
 /* Loads (or creates) the file; FatFs must be mounted. */
 void config_load(const char *path);
-/* Base port of an external chip (V9968 / V9990) */
-uint8_t config_chip_port(const config_t *c, int chip);
-
 #endif

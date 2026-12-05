@@ -16,10 +16,10 @@
  * VDP select DIP switch (SW3, top left, ON = closed):
  *   all OFF      : chip= of CAPTURE.INI, the number of the switch above
  *                  (1, 2 or 3); anything else or no line: 3 (main.c wanted_chip)
- *   1 (9968)     : V9968 cartridge (88h, or chip_port= in CAPTURE.INI)
+ *   1 (9968)     : V9968 cartridge (88h)
  *   3 (98h)      : V9968 at the MSX VDP's ports (MSX2++ built-in, or the
  *                  cartridge set to 98h), with or without 1
- *   2 (9990)     : V9990 cartridge (60h, or chip_port=); wins over 1 and 3
+ *   2 (9990)     : V9990 cartridge (60h); wins over 1 and 3
  */
 #ifndef UI_H
 #define UI_H

@@ -212,7 +212,7 @@ static snoop_chip_t wanted_chip(uint8_t *port) {
     if (!d && ini_known)
         d = config.chip == 2 ? DIP_V9990 : config.chip == 1 ? DIP_V9968 : DIP_98H;
     if (d & DIP_V9990) {
-        *port = config_chip_port(&config, SNOOP_CHIP_V9990);
+        *port = snoop_default_port(SNOOP_CHIP_V9990);
         return SNOOP_CHIP_V9990;
     }
     if (d & DIP_98H) {
@@ -220,7 +220,7 @@ static snoop_chip_t wanted_chip(uint8_t *port) {
         return SNOOP_CHIP_V9968;
     }
     if (d & DIP_V9968) {
-        *port = config_chip_port(&config, SNOOP_CHIP_V9968);
+        *port = snoop_default_port(SNOOP_CHIP_V9968);
         return SNOOP_CHIP_V9968;
     }
     *port = config.vdp_port;
