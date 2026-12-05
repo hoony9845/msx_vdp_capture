@@ -95,6 +95,8 @@ static CAPTURE_HOT void frame_start(capture_t *c, const snoop_line_t *l) {
         c->div_count = 0;
         c->lost = 0;
         c->frames = c->lost_total = 0;
+        c->enc_bytes = c->enc_max = 0;                  /* per recording, like frames */
+        memset(c->prof_us, 0, sizeof(c->prof_us));
         c->rec = REC_ON;
         break;
     case REC_STOP:
