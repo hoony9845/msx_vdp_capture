@@ -298,15 +298,21 @@ static bool open_avi(void) {
     snprintf(idx_name, sizeof(idx_name), CAPTURE_DIR "/~VID%04u.IDX", next_vid);
     avi_file = (bfile_t){ .buf = write_buf, .cap = WRITE_BUF };
     idx_file = (bfile_t){ .buf = NULL, .cap = 0 };
+    uint32_t t0 = to_ms_since_boot(get_absolute_time());
     if (f_open(&avi_file.f, avi_name, FA_WRITE | FA_READ | FA_CREATE_ALWAYS) != FR_OK) return false;
+    uint32_t t1 = to_ms_since_boot(get_absolute_time());
     /* One contiguous run of clusters, reserved up front: the stream then goes
      * out in big sequential writes, without cluster allocation and FAT updates
-     * in between (a card stalls on those). close_avi() cuts it to length. */
+     * in between (a card stalls on those). close_avi() cuts it to length.
+     * Only the start of the file: reserving all of it (1GB) took 8.6 s on a
+     * 32GB card, and the REC button did nothing for that long. Past the
+     * reserved part the file grows as usual. */
     avi_expanded = false;
-    static const uint32_t expand_mb[] = { AVI_MAX_BYTES >> 20, 256u };
+    static const uint32_t expand_mb[] = { 64u, 16u };
     for (unsigned i = 0; i < sizeof(expand_mb) / sizeof(expand_mb[0]) && !avi_expanded; i++)
         avi_expanded = f_expand(&avi_file.f, (FSIZE_t)expand_mb[i] << 20, 1) == FR_OK;
     if (!avi_expanded) printf("no contiguous space to reserve: the file grows as it is written\n");
+    uint32_t t2 = to_ms_since_boot(get_absolute_time());
     if (f_open(&idx_file.f, idx_name, FA_WRITE | FA_READ | FA_CREATE_ALWAYS) != FR_OK) {
         f_close(&avi_file.f);
         return false;
@@ -319,6 +325,9 @@ static bool open_avi(void) {
     avi_io_t ix = { &idx_file, bf_write, bf_read, bf_seek };
     avi_begin(&avi, io, ix, rec_w, rec_h, 21477270u, scale,
               rec_audio ? AUDIO_RATE : 0, rec_channels);
+    uint32_t t3 = to_ms_since_boot(get_absolute_time());
+    printf("opened in %lu ms: file %lu, reserve %lu, index file %lu\n", (unsigned long)(t3 - t0),
+           (unsigned long)(t1 - t0), (unsigned long)(t2 - t1), (unsigned long)(t3 - t2));
     printf("recording %s (%s, %ux%u, %s, audio %s)\n", avi_name, snoop_chip_name(snoop.chip), rec_w, rec_h,
            pal ? "50Hz" : "60Hz", !rec_audio ? "off" : rec_channels == 1 ? "mono" : "stereo");
     return avi.error == 0;
@@ -371,6 +380,11 @@ static bool close_avi(void) {
 
 static void start_recording(void) {
     if (!mounted || rec_state != R_IDLE) return;
+    /* the REC LED now: opening the file (it is reserved up front) takes a
+     * while, and a button that seems to do nothing gets pressed again */
+    uint32_t t_start = to_ms_since_boot(get_absolute_time());
+    ui_set_rec(true, false);
+    (void)ui_poll();
     capture_video_size(&snoop, config.width, &rec_w, &rec_h, &rec_vdiv);
     rec_audio = config.audio != AUDIO_OFF && audio_active();
     rec_channels = config.audio == AUDIO_MONO ? 1 : 2;
@@ -384,6 +398,7 @@ static void start_recording(void) {
     lost_mark = 0;
     capture_rec_start(cap, rec_w, rec_h, rec_vdiv, config.fps_div, config.key_interval);
     rec_state = R_RUNNING;
+    printf("recording started after %lu ms\n", (unsigned long)(to_ms_since_boot(get_absolute_time()) - t_start));
 }
 
 static void abort_recording(void) {
