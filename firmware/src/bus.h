@@ -41,6 +41,7 @@ void bus_set_chip(snoop_chip_t chip, uint8_t port, uint8_t *vram, geo3d_t *geo, 
 /* Command written by the MSX to the control port (0 = none); read-and-clear */
 uint8_t bus_take_ctrl_command(void);
 bool bus_clock_from_slot(void);      /* timebase is the slot CLOCK pin */
+void bus_int_late_stats(uint32_t *max_clk, uint32_t *over_line); /* age of /INT edges when the loop saw them */
 uint32_t bus_ring_peak(void);        /* highest ring fill seen (events) */
 /* events held back for a running VDP command: how often, total and longest wait (us) */
 void bus_cmd_wait_stats(uint32_t *n, uint32_t *sum_us, uint32_t *max_us);

@@ -300,6 +300,12 @@ static void usb_commands(void) {
                bus_clock_from_slot() ? "CLOCK pin" : "timer (no CLOCK)", (unsigned long)bus_ring_peak(),
                (unsigned long)line_queue.dropped, (unsigned long)cap.lines_missed,
                snoop_pal_timing(&snoop) ? "50Hz" : "60Hz");
+        {
+            uint32_t mx, ov;
+            bus_int_late_stats(&mx, &ov);
+            printf("/INT edges seen late: max %lu clocks (%lu.%lu lines), over a line %lu times\n", (unsigned long)mx,
+                   (unsigned long)(mx / 228u), (unsigned long)(mx % 228u * 10u / 228u), (unsigned long)ov);
+        }
         printf("last acks (delay, line now, height, INT enable):");
         for (unsigned k = 0; k < 8; k++)
             printf(" (%d,%d,%d,%02X)", snoop.ack_ring[k][0], snoop.ack_ring[k][1], snoop.ack_ring[k][2], snoop.ack_ring[k][3]);

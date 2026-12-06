@@ -16,6 +16,8 @@
 #include "pico/multicore.h"
 #include "hardware/clocks.h"
 #include "hardware/dma.h"
+#include "hardware/gpio.h"
+#include "hardware/irq.h"
 #include "hardware/pio.h"
 #include "hardware/pwm.h"
 #include "hardware/structs/sio.h"
@@ -230,6 +232,30 @@ void bus_cmd_wait_stats(uint32_t *n, uint32_t *sum_us, uint32_t *max_us) {
 }
 bool bus_in_reset(void) { return in_reset; }
 
+/* ---- /INT edge timestamps ---------------------------------------------- */
+
+/* The core1 loop reads the pin once per pass, and a pass can last several
+ * lines (command engine work, line callbacks): an edge noticed late puts every
+ * later line, and so the next frame's register writes, too early. So the
+ * falling edges are timed by a GPIO interrupt on core1 (microseconds) and the
+ * loop subtracts the age from its clock. */
+#define INT_STAMPS 8u
+static volatile uint32_t int_stamp_us[INT_STAMPS];
+static volatile uint32_t int_stamp_head;                /* written by the interrupt */
+static volatile uint32_t int_late_max_clk, int_late_over_line;
+
+static void __not_in_flash_func(int_irq)(void) {
+    uint32_t us = timer_hw->timerawl;
+    gpio_acknowledge_irq(PIN_INT, GPIO_IRQ_EDGE_FALL);
+    int_stamp_us[int_stamp_head & (INT_STAMPS - 1u)] = us;
+    int_stamp_head = int_stamp_head + 1u;
+}
+
+void bus_int_late_stats(uint32_t *max_clk, uint32_t *over_line) {
+    *max_clk = int_late_max_clk;
+    *over_line = int_late_over_line;
+}
+
 /* ---- core1 loop ------------------------------------------------------ */
 
 static inline uint32_t __not_in_flash_func(ring_head)(void) {
@@ -238,7 +264,11 @@ static inline uint32_t __not_in_flash_func(ring_head)(void) {
 
 void __not_in_flash_func(bus_core1_main)(void) {
     uint32_t tail = ring_head();
+    uint32_t int_tail = 0;
     bool int_prev = false;
+    irq_set_exclusive_handler(IO_IRQ_BANK0, int_irq);       /* on this core */
+    gpio_set_irq_enabled(PIN_INT, GPIO_IRQ_EDGE_FALL, true);
+    irq_set_enabled(IO_IRQ_BANK0, true);
     bool waiting = false;
     uint32_t wait_t0 = 0;
 
@@ -250,7 +280,24 @@ void __not_in_flash_func(bus_core1_main)(void) {
 
         uint32_t gpio = sio_hw->gpio_in;
         bool int_low = !(gpio & (1u << PIN_INT));
-        if (int_low && !int_prev) snoop_int_edge(&snoop, now);
+        if (snoop.chip == SNOOP_CHIP_MSX) {
+            if (int_low && !int_prev) snoop_int_edge(&snoop, now);
+            int_tail = int_stamp_head;
+        } else {
+            /* the edges timed by the interrupt, oldest first */
+            uint32_t head = int_stamp_head;
+            if (head - int_tail > INT_STAMPS) int_tail = head - INT_STAMPS;
+            uint32_t us_now = timer_hw->timerawl;
+            while (int_tail != head) {
+                uint32_t age_us = us_now - int_stamp_us[int_tail & (INT_STAMPS - 1u)];
+                if (age_us > 100000u) age_us = 0;               /* stale (chip switch...) */
+                uint32_t age_clk = (uint32_t)(((uint64_t)age_us * 234589u) >> 16);
+                if (age_clk > int_late_max_clk) int_late_max_clk = age_clk;
+                if (age_clk > SNOOP_CLK_PER_LINE) int_late_over_line++;
+                snoop_int_edge(&snoop, now - age_clk);
+                int_tail++;
+            }
+        }
         int_prev = int_low;
 
         bool reset = !(gpio & (1u << PIN_RESET));
