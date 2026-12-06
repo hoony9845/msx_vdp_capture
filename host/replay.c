@@ -278,6 +278,7 @@ int main(int argc, char **argv) {
                 waits++;
             }
             snoop_io(&snoop, port, false, (uint8_t)val);
+            if (getenv("REPLAY_IMMEDIATE")) while (snoop_cmd_catch_up(&snoop, 1u << 20)) { }
         } else if (line[0] == 'r' && sscanf(line, "r %x %llu", &port, &t) == 2) {
             clk = (uint32_t)t;
             snoop_advance(&snoop, clk);
@@ -296,6 +297,12 @@ int main(int argc, char **argv) {
             snoop_advance(&snoop, clk);
             if (shot_next) snprintf(pending_shot, sizeof(pending_shot), "%s", name);
             else write_shot(argv[2], name);
+            if (getenv("REPLAY_DUMP_VRAM") && chip != SNOOP_CHIP_V9990) {   /* the VRAM at the shot */
+                char vp[1024];
+                snprintf(vp, sizeof(vp), "%s/%s.vram", argv[2], name);
+                FILE *vf = fopen(vp, "wb");
+                if (vf) { fwrite(snoop.vdp.vram, 1, V9968_VRAM_SIZE, vf); fclose(vf); }
+            }
             if (win_before || win_after) write_window(argv[2], name);
             if (avi_path && !recording) {
                 /* start recording at the first reference shot */

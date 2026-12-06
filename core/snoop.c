@@ -201,7 +201,10 @@ SNOOP_HOT bool snoop_io_must_wait(const snoop_t *s, unsigned port, bool read, ui
     if (s->chip == SNOOP_CHIP_V9968 && !read &&
         (port == V9968_PORT_GEO_INDEX || port == V9968_PORT_GEO_DATA))
         return true;                                             /* next geo3d job */
-    if (!v9968_cmd_busy(v) || v9968_cmd_waiting_cpu(v)) return false;
+    /* geo3d between two of its commands leaves the engine idle for a moment:
+     * the CPU only sees it idle after the real geo3d finished, which is long
+     * before ours, so its writes to the command registers must wait for it too */
+    if (!geo_running(v) && (!v9968_cmd_busy(v) || v9968_cmd_waiting_cpu(v))) return false;
     if (read) return port == 1 && v->regs[15] == 7;              /* S#7 */
     if (port == 1) return v->second && (data & 0x80) && (data & 0x3F) >= 32;
     if (port == 3) return v->reg_ptr >= 32;
