@@ -274,8 +274,12 @@ void __not_in_flash_func(bus_core1_main)(void) {
 
     for (;;) {
         if (chip_req_pending) take_chip_request();
+        /* the events first, then the time: an event is never stamped earlier
+         * than it happened (snoop_advance below can take several lines) */
+        uint32_t head = ring_head();
         clk_track();
         uint32_t now = clk_now();
+        uint32_t us_pass = timer_hw->timerawl;
         snoop_advance(&snoop, now);
 
         uint32_t gpio = sio_hw->gpio_in;
@@ -285,11 +289,11 @@ void __not_in_flash_func(bus_core1_main)(void) {
             int_tail = int_stamp_head;
         } else {
             /* the edges timed by the interrupt, oldest first */
-            uint32_t head = int_stamp_head;
-            if (head - int_tail > INT_STAMPS) int_tail = head - INT_STAMPS;
-            uint32_t us_now = timer_hw->timerawl;
-            while (int_tail != head) {
-                uint32_t age_us = us_now - int_stamp_us[int_tail & (INT_STAMPS - 1u)];
+            uint32_t ihead = int_stamp_head;
+            if (ihead - int_tail > INT_STAMPS) int_tail = ihead - INT_STAMPS;
+            while (int_tail != ihead) {
+                uint32_t age_us = us_pass - int_stamp_us[int_tail & (INT_STAMPS - 1u)];
+                if ((int32_t)age_us < 0) age_us = 0;            /* edge after this pass began */
                 if (age_us > 100000u) age_us = 0;               /* stale (chip switch...) */
                 uint32_t age_clk = (uint32_t)(((uint64_t)age_us * 234589u) >> 16);
                 if (age_clk > int_late_max_clk) int_late_max_clk = age_clk;
@@ -304,7 +308,6 @@ void __not_in_flash_func(bus_core1_main)(void) {
         if (reset && !in_reset) snoop_reset(&snoop);
         in_reset = reset;
 
-        uint32_t head = ring_head();
         uint32_t fill = (head - tail) & (RING_WORDS - 1u);
         if (fill > ring_peak) ring_peak = fill;
         for (unsigned n = 0; n < EVENTS_PER_PASS && tail != head; n++) {
