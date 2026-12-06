@@ -300,6 +300,16 @@ static void usb_commands(void) {
                bus_clock_from_slot() ? "CLOCK pin" : "timer (no CLOCK)", (unsigned long)bus_ring_peak(),
                (unsigned long)line_queue.dropped, (unsigned long)cap.lines_missed,
                snoop_pal_timing(&snoop) ? "50Hz" : "60Hz");
+        printf("last acks (delay, line now, height, INT enable):");
+        for (unsigned k = 0; k < 8; k++)
+            printf(" (%d,%d,%d,%02X)", snoop.ack_ring[k][0], snoop.ack_ring[k][1], snoop.ack_ring[k][2], snoop.ack_ring[k][3]);
+        printf("\nack period (clocks/16; a 313 line frame is 4460, 262 lines 3733):");
+        for (unsigned k = 0; k < 8; k++) printf(" %u", snoop.ack_period[k]);
+        printf("\n");
+        printf("resync distance (lines we were ahead(+)/behind(-)): sum %ld, last %d %d %d %d %d %d %d %d\n",
+               (long)snoop.resync_dist_sum, snoop.resync_dist[0], snoop.resync_dist[1], snoop.resync_dist[2],
+               snoop.resync_dist[3], snoop.resync_dist[4], snoop.resync_dist[5], snoop.resync_dist[6],
+               snoop.resync_dist[7]);
         for (int k = 1; k >= 0; k--)
             if (line_cost[k].n)
                 printf("line cost (%s): %lu lines, avg %lu.%lu us, max %lu us (a line lasts 63 us)\n",

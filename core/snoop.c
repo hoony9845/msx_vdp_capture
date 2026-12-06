@@ -100,6 +100,9 @@ unsigned snoop_clk_per_line(const snoop_t *s) {
 unsigned snoop_lines_per_frame(const snoop_t *s) {
     if (is_gfx(s)) {
         if (hscan_31k(s)) return SNOOP_LINES_31K;
+        /* the real chip's frame rate does not follow R#7 PAL (Chase H.Q. sets it
+         * on a 60Hz board: 261.6 lines measured), so use the measured length */
+        if (s->frame_lines) return s->frame_lines;
         return (s->gfx.regs[V9990_R_SCREEN_MODE1] & V9990_R7_PAL) ? SNOOP_LINES_PAL : SNOOP_LINES_NTSC;
     }
     if (!s->r9_written && s->frame_lines) return s->frame_lines;
@@ -220,6 +223,15 @@ static void acknowledged(snoop_t *s) {
     s->ack_edge_valid = false;
     if ((uint32_t)(s->now - s->ack_edge_clk) > SNOOP_ACK_WINDOW_LINES * snoop_clk_per_line(s)) return;
     if (!frame_int_enabled(s)) return;
+    {
+        int16_t *r = s->ack_ring[s->ack_ring_n++ & 7];
+        r[0] = (int16_t)((s->now - s->ack_edge_clk) / snoop_clk_per_line(s));
+        r[1] = (int16_t)s->line;
+        r[2] = (int16_t)snoop_height(s);
+        s->ack_period[s->ack_ring_n & 7] = (uint16_t)((s->ack_edge_clk - s->ack_prev_clk) / 16u);
+        s->ack_prev_clk = s->ack_edge_clk;
+        r[3] = is_gfx(s) ? (int16_t)s->gfx.regs[V9990_R_INT_ENABLE] : 0;
+    }
     s->acks++;
     frame_edge(s, s->ack_edge_clk);
 }
@@ -366,7 +378,11 @@ static SNOOP_HOT void frame_edge(snoop_t *s, uint32_t clk) {
     }
     s->cand_valid = false;
     s->frames_unsynced = 0;
-    if (!near) s->resyncs++;
+    if (!near) {
+        s->resync_dist_sum += dist;
+        s->resync_dist[s->resyncs & 7] = (int16_t)dist;
+        s->resyncs++;
+    }
 
     /* finish the picture if we are behind, then take the edge's phase */
     if (dist < 0 && s->line < h) {

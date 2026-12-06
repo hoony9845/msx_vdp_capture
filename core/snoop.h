@@ -108,6 +108,12 @@ struct snoop {
 
     /* statistics */
     uint32_t resyncs, events, int_ignored, acks;
+    int32_t resync_dist_sum;         /* diagnostics: lines we were off at each resync */
+    int16_t resync_dist[8];          /* the last few (ring) */
+    int16_t ack_ring[8][4];          /* diagnostics, last acks: delay (lines), line at the edge, height, int enable */
+    uint32_t ack_ring_n;
+    uint32_t ack_prev_clk;
+    uint16_t ack_period[8];          /* diagnostics: clocks between acks, /16 */
 };
 
 /* Starts with the MSX's own VDP; vram: V9968_VRAM_SIZE_V58 bytes. */

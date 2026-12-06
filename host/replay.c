@@ -324,6 +324,10 @@ int main(int argc, char **argv) {
         fclose(avi_f);
         printf("avi: %u frames (%u lost)\n", frames_written, cap.lost_total);
     }
+    printf("last acks (delay, line now, height, INT enable):");
+    for (unsigned k = 0; k < 8; k++)
+        printf(" (%d,%d,%d,%02X)", snoop.ack_ring[k][0], snoop.ack_ring[k][1], snoop.ack_ring[k][2], snoop.ack_ring[k][3]);
+    printf("\nresync distance sum %ld\n", (long)snoop.resync_dist_sum);
     printf("%s: events %u, frames %u, resyncs %u, int ignored %u, acks %u, cmd waits %u, lines missed %u\n",
            snoop_chip_name(chip), snoop.events, snoop.frame, snoop.resyncs, snoop.int_ignored, snoop.acks,
            waits, cap.lines_missed);
