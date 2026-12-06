@@ -46,7 +46,7 @@
                                      /* 85.9MHz / 3.58MHz, run 2x fast so we */
                                      /* are rarely behind the real VDP */
 #define SNOOP_V9990_OPS_PER_CLK 16u  /* V9990 blitter dots per Z80 clock (fast) */
-#define SNOOP_ACK_WINDOW_LINES  16u  /* /INT edge -> acknowledge, at most */
+#define SNOOP_ACK_WINDOW_LINES  48u  /* /INT edge -> acknowledge, at most (Chase H.Q.: 16..31) */
 
 typedef enum { SNOOP_CHIP_MSX = 0, SNOOP_CHIP_V9968, SNOOP_CHIP_V9990 } snoop_chip_t;
 typedef enum { SNOOP_VDP_AUTO = 0, SNOOP_VDP_TMS9918 } snoop_vdp_t;
