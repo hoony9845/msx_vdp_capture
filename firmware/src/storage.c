@@ -37,7 +37,7 @@
 #include "ui.h"
 
 #define MAX_SLOTS    64u                 /* power of two */
-#define WRITE_BUF    32768u
+#define WRITE_BUF    16384u
 
 static capture_t *cap;
 static uint16_t *shot_buf;

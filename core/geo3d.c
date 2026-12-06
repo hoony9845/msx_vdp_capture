@@ -12,8 +12,26 @@ static inline int64_t sat64(int64_t v, int64_t lo, int64_t hi) {
     return v < lo ? lo : v > hi ? hi : v;
 }
 
-/* Python's a // b (b != 0) */
+static inline int32_t sat32(int32_t v, int32_t lo, int32_t hi) {
+    return v < lo ? lo : v > hi ? hi : v;
+}
+
+/* Python's a // b in 32 bits (b != 0, a != INT32_MIN) */
+static inline int32_t fdiv32(int32_t a, int32_t b) {
+    int32_t q = a / b;
+    if ((a - q * b != 0) && ((a < 0) != (b < 0))) q--;
+    return q;
+}
+
+/* Python's a // b (b != 0); in 32 bits when both fit (the M33 divides
+ * those in hardware, 64-bit division is a library call) */
 static inline int64_t floor_div(int64_t a, int64_t b) {
+    if (a == (int32_t)a && b == (int32_t)b && a != INT32_MIN) {
+        int32_t a32 = (int32_t)a, b32 = (int32_t)b;
+        int32_t q32 = a32 / b32;
+        if ((a32 - q32 * b32 != 0) && ((a32 < 0) != (b32 < 0))) q32--;   /* one SDIV */
+        return q32;
+    }
     int64_t q = a / b;
     if ((a % b != 0) && ((a < 0) != (b < 0))) q--;
     return q;
@@ -151,184 +169,389 @@ static int cmp_vis(const void *a, const void *b) {
     return (int)x->face - (int)y->face;                      /* then lower face */
 }
 
-static void classify_faces(geo3d_t *g) {
+static void light_model(geo3d_t *g) {
     const int32_t *m = g->cfg;
-    int64_t lm[3];
     for (int j = 0; j < 3; j++) {
-        int64_t s = 0;
-        for (int i = 0; i < 3; i++) s += (int64_t)m[3 * i + j] * g->light[i];
-        lm[j] = sat64(asr(s, 14), -131071, 131071);
+        int64_t sum = 0;
+        for (int i = 0; i < 3; i++) sum += (int64_t)m[3 * i + j] * g->light[i];
+        g->lm[j] = sat64(asr(sum, 14), -131071, 131071);
     }
-    g->nvis = 0;
-    for (unsigned k = 0; k < g->nface; k++) {
-        unsigned fi = (g->ffirst + k) & MEM_MASK;
-        const geo3d_face_t *f = &g->fmem[fi];
-        const geo3d_proj_t *p[4];
-        bool skip = false;
-        for (int i = 0; i < 4; i++) {
-            p[i] = &g->pmem[f->idx[i] & MEM_MASK];
-            if (p[i]->flags & 7) skip = true;
-        }
-        if (skip) { g->cnt_skip++; continue; }
-        int64_t area = (int64_t)(p[1]->sx - p[0]->sx) * (p[2]->sy - p[0]->sy) -
-                       (int64_t)(p[1]->sy - p[0]->sy) * (p[2]->sx - p[0]->sx);
-        if (area <= 0) { g->cnt_cull++; continue; }
-        int64_t shade = asr(lm[0] * f->n[0] + lm[1] * f->n[1] + lm[2] * f->n[2], 14);
-        int64_t lvl = shade <= 0 ? 0 : asr(shade * 7, 14);
-        if (lvl > 6) lvl = 6;
-        geo3d_vis_t *vis = &g->vis[g->nvis++];
-        vis->key = p[0]->z + p[1]->z + p[2]->z + p[3]->z;
-        vis->face = (uint16_t)fi;
-        vis->color = (uint8_t)(f->base + lvl);
-        vis->level = (uint8_t)lvl;
+}
+
+/* Face k of the model: skipped, culled or added to vis[]. */
+static void classify_face(geo3d_t *g, unsigned k) {
+    const int64_t *lm = g->lm;
+    unsigned fi = (g->ffirst + k) & MEM_MASK;
+    const geo3d_face_t *f = &g->fmem[fi];
+    const geo3d_proj_t *p[4];
+    bool skip = false;
+    for (int i = 0; i < 4; i++) {
+        p[i] = &g->pmem[f->idx[i] & MEM_MASK];
+        if (p[i]->flags & 7) skip = true;
     }
-    qsort(g->vis, g->nvis, sizeof(g->vis[0]), cmp_vis);
-    g->cnt_draw = g->nvis;
+    if (skip) { g->cnt_skip++; return; }
+    int64_t area = (int64_t)(p[1]->sx - p[0]->sx) * (p[2]->sy - p[0]->sy) -
+                   (int64_t)(p[1]->sy - p[0]->sy) * (p[2]->sx - p[0]->sx);
+    if (area <= 0) { g->cnt_cull++; return; }
+    int64_t shade = asr(lm[0] * f->n[0] + lm[1] * f->n[1] + lm[2] * f->n[2], 14);
+    int64_t lvl = shade <= 0 ? 0 : asr(shade * 7, 14);
+    if (lvl > 6) lvl = 6;
+    geo3d_vis_t *vis = &g->vis[g->nvis++];
+    vis->key = p[0]->z + p[1]->z + p[2]->z + p[3]->z;
+    vis->face = (uint16_t)fi;
+    vis->color = (uint8_t)(f->base + lvl);
+    vis->level = (uint8_t)lvl;
+}
+
+/* Heap sort of vis[] by cmp_vis, one sift-down at a time: the heap keeps
+ * the element that sorts last on top. */
+static void sift_down(geo3d_vis_t *v, unsigned i, unsigned n) {
+    for (;;) {
+        unsigned c = 2 * i + 1;
+        if (c >= n) return;
+        if (c + 1 < n && cmp_vis(&v[c + 1], &v[c]) > 0) c++;
+        if (cmp_vis(&v[c], &v[i]) <= 0) return;
+        geo3d_vis_t t = v[i]; v[i] = v[c]; v[c] = t;
+        i = c;
+    }
 }
 
 static void face_rows(geo3d_t *g, const geo3d_vis_t *vis) {
     const geo3d_face_t *f = &g->fmem[vis->face];
     int32_t ymin = 32767, ymax = -32768;
+    g->ftex = g->textured && (f->base & 0x80);
+    const uint8_t *uv = g->tmem[vis->face];
     for (int k = 0; k < 4; k++) {
-        int32_t y = g->pmem[f->idx[k] & MEM_MASK].sy;
+        g->fx[k] = g->pmem[f->idx[k] & MEM_MASK].sx;
+        g->fy[k] = g->pmem[f->idx[k] & MEM_MASK].sy;
+        g->fu[k] = g->ftex ? uv[2 * k] : 0;
+        g->fv[k] = g->ftex ? uv[2 * k + 1] : 0;
+    }
+    int32_t xmin = 32767, xmax = -32768;
+    for (int k = 0; k < 4; k++) {
+        int32_t y = g->fy[k], x = g->fx[k];
         if (y < ymin) ymin = y;
         if (y > ymax) ymax = y;
+        if (x < xmin) xmin = x;
+        if (x > xmax) xmax = x;
     }
+    /* Corners within [-16384, 16383]: every product of a span fits 32
+     * bits (dy * dx < 2^30, dy * du * 256 < 32767 * 65280 < 2^31). */
+    g->fsmall = xmin >= -16384 && xmax <= 16383 && ymin >= -16384 && ymax <= 16383;
     g->row = ymin < 0 ? 0 : ymin;
     g->row_end = ymax < g->cfg[17] - 1 ? ymax : g->cfg[17] - 1;
+    /* Wholly left or right of the screen, every row's span is empty (the
+     * crossings lie between the corners' x): skip the rows. */
+    if (xmax < 0 || xmin > g->cfg[16] - 1) g->row_end = g->row - 1;
 }
 
-typedef struct { int64_t x, u, v; bool set; } cand_t;
-
-static void cand(cand_t *l, cand_t *r, int64_t x, int64_t u, int64_t v) {
-    if (!l->set || x < l->x) { l->x = x; l->u = u; l->v = v; l->set = true; }
-    if (!r->set || x > r->x) { r->x = x; r->u = u; r->v = v; r->set = true; }
-}
-
-/* The span of one row of a face; returns the command length or 0. */
-static unsigned face_span(const geo3d_t *g, const geo3d_vis_t *vis, int32_t y, uint8_t *b) {
-    const geo3d_face_t *f = &g->fmem[vis->face];
-    bool textured = g->textured && (f->base & 0x80);
-    const uint8_t *uv = g->tmem[vis->face];
-    int64_t xs[4], ys[4], us[4], vs[4];
-    for (int k = 0; k < 4; k++) {
-        const geo3d_proj_t *p = &g->pmem[f->idx[k] & MEM_MASK];
-        xs[k] = p->sx;
-        ys[k] = p->sy;
-        us[k] = textured ? uv[2 * k] : 0;
-        vs[k] = textured ? uv[2 * k + 1] : 0;
-    }
-    cand_t L = {0}, R = {0};
+/* A row of an untextured face: only the leftmost and rightmost edge
+ * crossings, from the corners face_rows() took. */
+static unsigned flat_span(const geo3d_t *g, const geo3d_vis_t *vis, int32_t y, uint8_t *b) {
+    const int32_t *xs = g->fx, *ys = g->fy;
+    int32_t xl = 0, xr = 0;
+    bool set = false;
     for (int k = 0; k < 4; k++) {
         int a = k, c = (k + 1) & 3;
-        if (ys[a] == ys[c]) {
-            if (y == ys[a]) {
-                cand(&L, &R, xs[a], us[a] * 256, vs[a] * 256);
-                cand(&L, &R, xs[c], us[c] * 256, vs[c] * 256);
-            }
+        int32_t ya = ys[a], yc = ys[c], x0, x1;
+        if (ya == yc) {
+            if (y != ya) continue;
+            x0 = xs[a];
+            x1 = xs[c];
+            if (x0 > x1) { int32_t t = x0; x0 = x1; x1 = t; }
         } else {
-            int64_t lo = ys[a] < ys[c] ? ys[a] : ys[c];
-            int64_t hi = ys[a] < ys[c] ? ys[c] : ys[a];
-            if (lo <= y && y <= hi) {
-                int64_t dy = y - ys[a], den = ys[c] - ys[a];
-                int64_t x = xs[a] + floor_div(dy * (xs[c] - xs[a]), den);
-                int64_t u = 0, v = 0;
-                if (textured) {
-                    u = us[a] * 256 + floor_div(dy * (us[c] - us[a]) * 256, den);
-                    v = vs[a] * 256 + floor_div(dy * (vs[c] - vs[a]) * 256, den);
-                }
-                cand(&L, &R, x, u, v);
-            }
+            int32_t lo = ya < yc ? ya : yc, hi = ya < yc ? yc : ya;
+            if (y < lo || y > hi) continue;
+            int32_t dy = y - ya, den = yc - ya;
+            x0 = x1 = xs[a] + (g->fsmall ? fdiv32(dy * (xs[c] - xs[a]), den)
+                                         : (int32_t)floor_div((int64_t)dy * (xs[c] - xs[a]), den));
         }
+        if (!set || x0 < xl) xl = x0;
+        if (!set || x1 > xr) xr = x1;
+        set = true;
     }
-    if (!L.set) return 0;
-    int64_t w = g->cfg[16];
-    int64_t xl = L.x, xr = R.x;
-    int64_t cl = xl > 0 ? xl : 0, cr = xr < w - 1 ? xr : w - 1;
+    if (!set) return 0;
+    int32_t w = g->cfg[16];
+    int32_t cl = xl > 0 ? xl : 0, cr = xr < w - 1 ? xr : w - 1;
     if (cl > cr) return 0;
     unsigned dy = (unsigned)((y + g->ypage) & 0x7FF);
-    if (!textured) {
-        int64_t nx = cr - cl;
-        b[0] = (uint8_t)cl;  b[1] = (uint8_t)((cl >> 8) & 1);
-        b[2] = (uint8_t)dy;  b[3] = (uint8_t)(dy >> 8);
-        b[4] = (uint8_t)nx;  b[5] = (uint8_t)((nx >> 8) & 7);
-        b[6] = 0;            b[7] = 0;
-        b[8] = vis->color;   b[9] = 0;
-        b[10] = (uint8_t)(0x70 | (g->lop & 0xF));
-        return 11;
+    int32_t nx = cr - cl;
+    b[0] = (uint8_t)cl;  b[1] = (uint8_t)((cl >> 8) & 1);
+    b[2] = (uint8_t)dy;  b[3] = (uint8_t)(dy >> 8);
+    b[4] = (uint8_t)nx;  b[5] = (uint8_t)((nx >> 8) & 7);
+    b[6] = 0;            b[7] = 0;
+    b[8] = vis->color;   b[9] = 0;
+    b[10] = (uint8_t)(0x70 | (g->lop & 0xF));
+    return 11;
+}
+
+/* A row of a textured face: the edge crossings are candidates in edge
+ * order (the first of equal x wins on each side), with their u, v; 32
+ * bits where the values fit (x, u, v), 64 for the products. */
+static bool tex_row32(const geo3d_t *g, const geo3d_vis_t *vis, int32_t y, geo3d_lrmm_t *r);
+
+static bool tex_row(const geo3d_t *g, const geo3d_vis_t *vis, int32_t y, geo3d_lrmm_t *r) {
+    if (g->fsmall) return tex_row32(g, vis, y, r);
+    const int32_t *xs = g->fx, *ys = g->fy, *us = g->fu, *vs = g->fv;
+    /* The candidates' x first, remembering which they are (edge k * 4 +
+     * 0 its crossing, 1 its first corner, 2 its second): an empty row
+     * needs no u, v, and the others only the two chosen ones'. */
+    int32_t lx = 0, rx = 0;
+    unsigned li = 0, ri = 0;
+    bool set = false;
+#define PICK(X, ID) do { int32_t x_ = (X); \
+        if (!set || x_ < lx) { lx = x_; li = (ID); } \
+        if (!set || x_ > rx) { rx = x_; ri = (ID); } \
+        set = true; } while (0)
+    for (int k = 0; k < 4; k++) {
+        int a = k, c = (k + 1) & 3;
+        int32_t ya = ys[a], yc = ys[c];
+        if (ya == yc) {
+            if (y != ya) continue;
+            PICK(xs[a], 4u * k + 1);
+            PICK(xs[c], 4u * k + 2);
+        } else {
+            int32_t lo = ya < yc ? ya : yc, hi = ya < yc ? yc : ya;
+            if (y < lo || y > hi) continue;
+            int32_t dy = y - ya, den = yc - ya;
+            PICK(xs[a] + (int32_t)floor_div((int64_t)dy * (xs[c] - xs[a]), den), 4u * k);
+        }
     }
+#undef PICK
+    if (!set) return false;
+    int32_t w = g->cfg[16];
+    int32_t cl = lx > 0 ? lx : 0, cr = rx < w - 1 ? rx : w - 1;
+    if (cl > cr) return false;
+    int32_t lu, lv, ru, rv;
+    for (int side = 0; side < 2; side++) {
+        unsigned id = side ? ri : li;
+        int a = (int)(id >> 2), c = (a + 1) & 3, u, v;
+        if ((id & 3) == 1)      { u = us[a] * 256; v = vs[a] * 256; }
+        else if ((id & 3) == 2) { u = us[c] * 256; v = vs[c] * 256; }
+        else {
+            int32_t dy = y - ys[a], den = ys[c] - ys[a];
+            u = us[a] * 256 + (int32_t)floor_div((int64_t)dy * ((us[c] - us[a]) * 256), den);
+            v = vs[a] * 256 + (int32_t)floor_div((int64_t)dy * ((vs[c] - vs[a]) * 256), den);
+        }
+        if (side) { ru = u; rv = v; } else { lu = u; lv = v; }
+    }
+    unsigned dy = (unsigned)((y + g->ypage) & 0x7FF);
     int64_t du = 0, dv = 0;
-    if (xr != xl) {
-        int64_t d = sat64(xr - xl, -131071, 131071);
-        du = sat64(floor_div(sat64(R.u - L.u, -131071, 131071), d), -32767, 32767);
-        dv = sat64(floor_div(sat64(R.v - L.v, -131071, 131071), d), -32767, 32767);
+    if (rx != lx) {
+        int64_t d = sat64(rx - lx, -131071, 131071);
+        du = sat64(floor_div(sat64((int64_t)ru - lu, -131071, 131071), d), -32767, 32767);
+        dv = sat64(floor_div(sat64((int64_t)rv - lv, -131071, 131071), d), -32767, 32767);
     }
-    int64_t off = sat64(cl - xl, -131071, 131071);
-    int64_t su = L.u + off * du, sv = L.v + off * dv;
+    int64_t off = sat64(cl - lx, -131071, 131071);
+    int64_t su = lu + off * du, sv = lv + off * dv;
     unsigned sx = (unsigned)((g->texx + asr(su, 8)) & 0xFFF);
     unsigned sy = (unsigned)((g->texy + vis->level * g->tstride + asr(sv, 8)) & 0x1FFF);
-    int64_t nxp = cr - cl + 1;
-    b[0] = (uint8_t)sx;        b[1] = (uint8_t)(sx >> 8);
-    b[2] = (uint8_t)sy;        b[3] = (uint8_t)(sy >> 8);
-    b[4] = (uint8_t)cl;        b[5] = (uint8_t)((cl >> 8) & 1);
-    b[6] = (uint8_t)dy;        b[7] = (uint8_t)(dy >> 8);
-    b[8] = (uint8_t)nxp;       b[9] = (uint8_t)((nxp >> 8) & 7);
+    int32_t nxp = cr - cl + 1;
+    r->sx = (uint16_t)sx;                       /* 12 bits already */
+    r->sy = (uint16_t)sy;                       /* 13 bits already */
+    r->dx = (uint16_t)(cl & 0x1FF);
+    r->dy = (uint16_t)dy;                       /* 11 bits already */
+    r->nx = (uint16_t)(nxp & 0x7FF);
+    r->vx = (uint16_t)du;
+    r->vy = (uint16_t)dv;
+    r->color = vis->color;
+    r->cmd = (uint8_t)(0x30 | (g->lop & 0xF));
+    return true;
+}
+
+/* tex_row for a face with fsmall: the same steps in 32 bits (see
+ * face_rows for the bounds); asr is >> (arithmetic in GCC). */
+static bool tex_row32(const geo3d_t *g, const geo3d_vis_t *vis, int32_t y, geo3d_lrmm_t *r) {
+    const int32_t *xs = g->fx, *ys = g->fy, *us = g->fu, *vs = g->fv;
+    int32_t lx = 0, rx = 0;
+    unsigned li = 0, ri = 0;
+    bool set = false;
+#define PICK(X, ID) do { int32_t x_ = (X); \
+        if (!set || x_ < lx) { lx = x_; li = (ID); } \
+        if (!set || x_ > rx) { rx = x_; ri = (ID); } \
+        set = true; } while (0)
+    for (int k = 0; k < 4; k++) {
+        int a = k, c = (k + 1) & 3;
+        int32_t ya = ys[a], yc = ys[c];
+        if (ya == yc) {
+            if (y != ya) continue;
+            PICK(xs[a], 4u * k + 1);
+            PICK(xs[c], 4u * k + 2);
+        } else {
+            int32_t lo = ya < yc ? ya : yc, hi = ya < yc ? yc : ya;
+            if (y < lo || y > hi) continue;
+            PICK(xs[a] + fdiv32((y - ya) * (xs[c] - xs[a]), yc - ya), 4u * k);
+        }
+    }
+#undef PICK
+    if (!set) return false;
+    int32_t w = g->cfg[16];
+    int32_t cl = lx > 0 ? lx : 0, cr = rx < w - 1 ? rx : w - 1;
+    if (cl > cr) return false;
+    int32_t lu, lv, ru, rv;
+    for (int side = 0; side < 2; side++) {
+        unsigned id = side ? ri : li;
+        int a = (int)(id >> 2), c = (a + 1) & 3, u, v;
+        if ((id & 3) == 1)      { u = us[a] * 256; v = vs[a] * 256; }
+        else if ((id & 3) == 2) { u = us[c] * 256; v = vs[c] * 256; }
+        else {
+            int32_t dy = y - ys[a], den = ys[c] - ys[a];
+            u = us[a] * 256 + fdiv32(dy * ((us[c] - us[a]) * 256), den);
+            v = vs[a] * 256 + fdiv32(dy * ((vs[c] - vs[a]) * 256), den);
+        }
+        if (side) { ru = u; rv = v; } else { lu = u; lv = v; }
+    }
+    unsigned dy = (unsigned)((y + g->ypage) & 0x7FF);
+    int32_t du = 0, dv = 0;
+    if (rx != lx) {
+        int32_t d = rx - lx;                    /* < 2^15: no saturation */
+        du = sat32(fdiv32(sat32(ru - lu, -131071, 131071), d), -32767, 32767);
+        dv = sat32(fdiv32(sat32(rv - lv, -131071, 131071), d), -32767, 32767);
+    }
+    int32_t off = cl - lx;                      /* < 2^15 */
+    int32_t su = lu + off * du, sv = lv + off * dv;
+    unsigned sx = (unsigned)(g->texx + (su >> 8)) & 0xFFF;
+    unsigned sy = (unsigned)(g->texy + vis->level * g->tstride + (sv >> 8)) & 0x1FFF;
+    int32_t nxp = cr - cl + 1;
+    r->sx = (uint16_t)sx;
+    r->sy = (uint16_t)sy;
+    r->dx = (uint16_t)(cl & 0x1FF);
+    r->dy = (uint16_t)dy;
+    r->nx = (uint16_t)(nxp & 0x7FF);
+    r->vx = (uint16_t)du;
+    r->vy = (uint16_t)dv;
+    r->color = vis->color;
+    r->cmd = (uint8_t)(0x30 | (g->lop & 0xF));
+    return true;
+}
+
+static unsigned tex_span(const geo3d_t *g, const geo3d_vis_t *vis, int32_t y, uint8_t *b) {
+    geo3d_lrmm_t r;
+    if (!tex_row(g, vis, y, &r)) return 0;
+    b[0] = (uint8_t)r.sx;      b[1] = (uint8_t)(r.sx >> 8);
+    b[2] = (uint8_t)r.sy;      b[3] = (uint8_t)(r.sy >> 8);
+    b[4] = (uint8_t)r.dx;      b[5] = (uint8_t)(r.dx >> 8);
+    b[6] = (uint8_t)r.dy;      b[7] = (uint8_t)(r.dy >> 8);
+    b[8] = (uint8_t)r.nx;      b[9] = (uint8_t)(r.nx >> 8);
     b[10] = 1;                 b[11] = 0;
-    b[12] = vis->color;        b[13] = 0;
-    b[14] = (uint8_t)du;       b[15] = (uint8_t)(du >> 8);
-    b[16] = (uint8_t)dv;       b[17] = (uint8_t)(dv >> 8);
-    b[18] = (uint8_t)(0x30 | (g->lop & 0xF));
+    b[12] = r.color;           b[13] = 0;
+    b[14] = (uint8_t)r.vx;     b[15] = (uint8_t)(r.vx >> 8);
+    b[16] = (uint8_t)r.vy;     b[17] = (uint8_t)(r.vy >> 8);
+    b[18] = r.cmd;
     return 19;
+}
+
+/* The span of one row of the current face (face_rows() took its corners);
+ * returns the command length or 0 (GEO3D_LRMM_ROW with `row` filled for a
+ * textured row when `row` is given). */
+static unsigned face_span(const geo3d_t *g, const geo3d_vis_t *vis, int32_t y, uint8_t *b,
+                          geo3d_lrmm_t *row) {
+    if (!g->ftex) return flat_span(g, vis, y, b);
+    if (row) return tex_row(g, vis, y, row) ? GEO3D_LRMM_ROW : 0;
+    return tex_span(g, vis, y, b);
 }
 
 /* ------------------------------------------------------------------ */
 /* RUN                                                                 */
 /* ------------------------------------------------------------------ */
 
+/* RUN: busy from here; the work is done by geo3d_next_command (setup). */
 static void run(geo3d_t *g, uint8_t ctrl) {
     if (g->running) return;                 /* the RTL ignores RUN while busy */
-    for (unsigned k = 0; k < g->nvert; k++) {
-        unsigned n = (g->vfirst + k) & MEM_MASK;
-        g->pmem[n] = geo3d_transform(g->cfg, g->vmem[n]);
-        g->result = g->pmem[n];
-    }
     g->cnt_skip = g->cnt_draw = g->cnt_cull = 0;
     g->faces = (ctrl & 2) != 0;
     g->textured = (ctrl & 4) != 0;
     g->next_item = 0;
-    if (g->faces) {
-        classify_faces(g);
-        if (g->nvis) face_rows(g, &g->vis[0]);
-    } else {
-        int32_t seg[4];
-        for (unsigned k = 0; k < g->nedge; k++) {
-            switch (classify_edge(g, k, seg)) {
-            case CLIP_SKIP: g->cnt_skip++; break;
-            case CLIP_CULL: g->cnt_cull++; break;
-            default:        g->cnt_draw++; break;
-            }
-        }
-    }
+    g->nvis = 0;
+    g->nseg = 0;
+    g->phase = GEO3D_PH_XFORM;
+    g->step = 0;
     g->running = true;
 }
 
-unsigned geo3d_next_command(geo3d_t *g, uint8_t bytes[GEO3D_CMD_MAX]) {
-    if (!g->running) return 0;
-    if (!g->faces) {
-        int32_t seg[4];
-        while (g->next_item < g->nedge) {
-            unsigned k = g->next_item++;
-            if (classify_edge(g, k, seg) == CLIP_DRAW) return line_bytes(g, seg, bytes);
+/* GEO3D_SETUP steps of the RUN's setup; true once it is done. */
+static bool setup(geo3d_t *g) {
+    for (unsigned w = 0; w < GEO3D_SETUP; w++) {
+        switch (g->phase) {
+        case GEO3D_PH_XFORM:
+            if (g->step < g->nvert) {
+                unsigned n = (g->vfirst + g->step++) & MEM_MASK;
+                g->pmem[n] = geo3d_transform(g->cfg, g->vmem[n]);
+                g->result = g->pmem[n];
+                break;
+            }
+            g->phase = GEO3D_PH_CLASSIFY;
+            g->step = 0;
+            if (g->faces) light_model(g);
+            break;
+        case GEO3D_PH_CLASSIFY:
+            if (g->faces) {
+                if (g->step < g->nface) { classify_face(g, g->step++); break; }
+                g->cnt_draw = g->nvis;
+                g->phase = GEO3D_PH_HEAPIFY;
+                g->step = (uint16_t)(g->nvis / 2);
+                break;
+            }
+            if (g->step < g->nedge) {
+                int32_t seg[4];
+                switch (classify_edge(g, g->step++, seg)) {
+                case CLIP_SKIP: g->cnt_skip++; break;
+                case CLIP_CULL: g->cnt_cull++; break;
+                default:
+                    g->cnt_draw++;
+                    for (int i = 0; i < 4; i++) g->seg[g->nseg][i] = (int16_t)seg[i];
+                    g->nseg++;
+                    break;
+                }
+                break;
+            }
+            g->phase = GEO3D_PH_DRAW;
+            return true;
+        case GEO3D_PH_HEAPIFY:                  /* step: the next node to sift, + 1 */
+            if (g->step > 0) { g->step--; sift_down(g->vis, g->step, g->nvis); break; }
+            g->phase = GEO3D_PH_SORT;
+            g->step = g->nvis;                  /* the heap's size */
+            break;
+        case GEO3D_PH_SORT:
+            if (g->step > 1) {
+                g->step--;
+                geo3d_vis_t t = g->vis[0]; g->vis[0] = g->vis[g->step]; g->vis[g->step] = t;
+                sift_down(g->vis, 0, g->step);
+                break;
+            }
+            g->phase = GEO3D_PH_DRAW;
+            if (g->nvis) face_rows(g, &g->vis[0]);
+            return true;
+        default:
+            return true;
         }
-        return 0;
     }
+    return false;
+}
+
+unsigned geo3d_next_command(geo3d_t *g, uint8_t bytes[GEO3D_CMD_MAX]) {
+    return geo3d_next_command_ex(g, bytes, NULL);
+}
+
+unsigned geo3d_next_command_ex(geo3d_t *g, uint8_t bytes[GEO3D_CMD_MAX], geo3d_lrmm_t *row) {
+    if (!g->running) return 0;
+    if (g->phase != GEO3D_PH_DRAW && !setup(g)) return GEO3D_AGAIN;
+    if (!g->faces) {
+        if (g->next_item >= g->nseg) return 0;
+        const int16_t *s = g->seg[g->next_item++];
+        int32_t seg[4] = { s[0], s[1], s[2], s[3] };
+        return line_bytes(g, seg, bytes);
+    }
+    unsigned work = 0;
     while (g->next_item < g->nvis) {
         const geo3d_vis_t *vis = &g->vis[g->next_item];
         while (g->row <= g->row_end) {
-            unsigned n = face_span(g, vis, g->row++, bytes);
+            unsigned n = face_span(g, vis, g->row++, bytes, row);
             if (n) return n;
+            if (++work >= GEO3D_WORK) return GEO3D_AGAIN;
         }
         if (++g->next_item < g->nvis) face_rows(g, &g->vis[g->next_item]);
+        if (++work >= GEO3D_WORK && g->next_item < g->nvis) return GEO3D_AGAIN;
     }
     return 0;
 }

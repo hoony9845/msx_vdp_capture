@@ -1,6 +1,10 @@
 /*
  * V9968 core: ports, registers, palette, status, interrupts, timing events.
  * Behaviour follows vdp_cpu_interface.v and vdp_timing_control_ssg.v.
+ *
+ * Follows HRA!'s V9968 RTL (Copyright (C) 2025 Takayuki Hara) and is
+ * distributed under its conditions, including the non-commercial clause;
+ * see THIRD_PARTY_NOTICES.md.
  */
 #include <string.h>
 #include "v9968.h"
@@ -15,6 +19,7 @@ static inline uint8_t expand3(uint8_t c) { return (uint8_t)((c << 2) | (c >> 1))
 
 static void set_palette(v9968_t *v, unsigned i, unsigned r, unsigned g, unsigned b) {
     v->palette[i] = (uint16_t)((r << 10) | (g << 5) | b);
+    v->pal_gen++;
 }
 
 void v9968_init(v9968_t *v, uint8_t *vram, uint32_t vram_size) {
@@ -31,11 +36,13 @@ void v9968_reset(v9968_t *v) {
     uint32_t mask = v->vram_mask;
     geo3d_t *geo = v->geo;
     bool gamma = v->gamma, rtl_lmcm = v->cmd.rtl_lmcm;
+    uint32_t pal_gen = v->pal_gen;      /* keeps counting: renderer caches */
     memset(v, 0, sizeof(*v));
     v->vram = vram;
     v->vram_mask = mask;
     v->geo = geo;
     v->gamma = gamma;
+    v->pal_gen = pal_gen + 1u;
     v->cmd.rtl_lmcm = rtl_lmcm;
     v->regs[8] = 0x08;          /* VR = 1 (64K-bit DRAM type) */
     v->regs[21] = 0x01;         /* V58: V9958 compatible */
@@ -89,7 +96,7 @@ static bool interlaced_picture(const v9968_t *v) {
     return (v->regs[20] & 0x20) || ((v->regs[9] & 0x0C) == 0x0C);
 }
 
-unsigned v9968_display_height(const v9968_t *v) {
+V9968_HOT unsigned v9968_display_height(const v9968_t *v) {
     unsigned h = v9968_lines_per_field(v);
     return interlaced_picture(v) ? h * 2 : h;
 }
@@ -250,14 +257,17 @@ static uint8_t status_peek(const v9968_t *v) {
     }
 }
 
-static void status_read(v9968_t *v) {
+/* `seen` is the value the CPU got: only the flags it saw are cleared, as
+ * the video side may set one between that value and this call (a lost F
+ * skipped MIST VALE's frame interrupt, leaving its water scroll on). */
+static void status_read(v9968_t *v, uint8_t seen) {
     switch (v->regs[15]) {
     case 0:
-        V9968_CLR_BITS(v->int_flags, V9968_INT_FRAME);
-        V9968_CLR_BITS(v->sprite_status, V9968_S0_5S | V9968_S0_C);
+        if (seen & 0x80) V9968_CLR_BITS(v->int_flags, V9968_INT_FRAME);
+        V9968_CLR_BITS(v->sprite_status, seen & (V9968_S0_5S | V9968_S0_C));
         break;
     case 1:
-        V9968_CLR_BITS(v->int_flags, V9968_INT_LINE);
+        if (seen & 1) V9968_CLR_BITS(v->int_flags, V9968_INT_LINE);
         break;
 #if !(defined(PICO_ON_DEVICE) && PICO_ON_DEVICE)
     case 2:
@@ -344,7 +354,10 @@ V9968_HOT uint8_t v9968_peek_port(const v9968_t *v, uint8_t port) {
 }
 
 V9968_HOT uint8_t v9968_read_port(v9968_t *v, uint8_t port) {
-    uint8_t value = v9968_peek_port(v, port);
+    return v9968_read_port_seen(v, port, v9968_peek_port(v, port));
+}
+
+V9968_HOT uint8_t v9968_read_port_seen(v9968_t *v, uint8_t port, uint8_t value) {
     switch (port & 7) {
     case V9968_PORT_VRAM:
         v->second = false;
@@ -352,7 +365,7 @@ V9968_HOT uint8_t v9968_read_port(v9968_t *v, uint8_t port) {
         break;
     case V9968_PORT_CTRL:
         v->second = false;
-        status_read(v);
+        status_read(v, value);
         break;
     case V9968_PORT_GEO_DATA:
         if (v->geo) geo3d_read_data(v->geo);
@@ -370,12 +383,12 @@ V9968_HOT uint8_t v9968_read_port(v9968_t *v, uint8_t port) {
 /* Video timing                                                        */
 /* ------------------------------------------------------------------ */
 
-void v9968_video_vblank_start(v9968_t *v) {
+V9968_HOT void v9968_video_vblank_start(v9968_t *v) {
     V9968_SET_BITS(v->video_status, V9968_S2_VR);
 }
 
 /* Start of a frame: field, blink and sprite shuffle bookkeeping. */
-void v9968_video_vblank_end(v9968_t *v) {
+V9968_HOT void v9968_video_vblank_end(v9968_t *v) {
     V9968_CLR_BITS(v->video_status, V9968_S2_VR);
     v->field ^= 1;
     if (v->field) V9968_SET_BITS(v->video_status, V9968_S2_EO);
@@ -406,7 +419,7 @@ void v9968_video_vblank_end(v9968_t *v) {
         v->shuffle_start = (uint8_t)((v->shuffle_start + 17) & 0x3F);
 }
 
-void v9968_video_line(v9968_t *v, unsigned line) {
+V9968_HOT void v9968_video_line(v9968_t *v, unsigned line) {
     unsigned field_lines = v9968_lines_per_field(v);
     if (interlaced_picture(v)) {
         if (line & 1) return;           /* both fields share one line time */

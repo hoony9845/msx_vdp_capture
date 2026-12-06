@@ -50,6 +50,8 @@ target_compile_definitions(msx_vdp_capture PRIVATE
     V9990_EXTERNAL_BUFFERS=1       # the V9990 renderer's buffers live in the pool (main.c)
 )
 target_compile_options(msx_vdp_capture PRIVATE -Wall -Wextra -Wno-unused-parameter -O2)
+# the command engine has many specialised copies: -Os keeps them in the SRAM
+set_source_files_properties(${CORE_DIR}/v9968_cmd.c PROPERTIES COMPILE_OPTIONS "-Os")
 set_source_files_properties(${FATFS_DIR}/ff.c ${FATFS_DIR}/ffunicode.c PROPERTIES COMPILE_OPTIONS "-w")
 
 set(CAPTURE_PSRAM_CS_PIN "" CACHE STRING "PSRAM CS GPIO for boards other than the Core2350B")

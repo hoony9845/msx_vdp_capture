@@ -17,6 +17,10 @@
  * Reference: HRA!'s RTL (hra1129/V9968_Cartridge, fpga/.../src/v9968) and
  * the V9968 programmer's manual; geo3d follows the bit-exact Python model of
  * alexmoncks/V9968_Cartridge (branch geo3d-v2.0, geo3d/sim/gen_scenes.py).
+ *
+ * Follows HRA!'s V9968 RTL (Copyright (C) 2025 Takayuki Hara) and is
+ * distributed under its conditions, including the non-commercial clause;
+ * see THIRD_PARTY_NOTICES.md.
  */
 #ifndef V9968_H
 #define V9968_H
@@ -37,6 +41,7 @@
  * A17 is always 0 (v9968_init takes the size). */
 #define V9968_VRAM_SIZE   0x40000u
 #define V9968_VRAM_SIZE_V58 0x20000u
+#define V9968_VRAM_MASK   (V9968_VRAM_SIZE - 1u)   /* the fast command paths: 256KB only */
 
 #define V9968_SET_BITS(field, mask) \
     ((void)__atomic_fetch_or(&(field), (uint8_t)(mask), __ATOMIC_RELAXED))
@@ -130,6 +135,7 @@ typedef struct v9968 {
 
     uint8_t  pal_index, pal_phase, pal_r, pal_g;
     uint16_t palette[256];   /* 0RRRRRGGGGGBBBBB, 5 bits each */
+    volatile uint32_t pal_gen;  /* counts palette writes (renderer colour cache) */
     bool     gamma;          /* apply the cartridge's output gamma */
 
     volatile uint8_t int_flags;   /* V9968_INT_* */
@@ -147,6 +153,7 @@ typedef struct v9968 {
     bool     blink_page;           /* ff_interleaving_page (1 = "on" period) */
     uint8_t  shuffle_start;        /* sprite priority shuffle (R#25 SPS) */
     bool     hr_toggle;            /* host builds: HR flips on every S#2 read */
+
 } v9968_t;
 
 /* ---- lifecycle ---- */
@@ -157,6 +164,8 @@ void v9968_reset(v9968_t *v);
 /* ---- bus interface (port = offset 0..7 in the cartridge block) ---- */
 V9968_HOT void    v9968_write_port(v9968_t *v, uint8_t port, uint8_t data);
 V9968_HOT uint8_t v9968_read_port(v9968_t *v, uint8_t port);
+/* a read the CPU was answered with `value` (the firmware's read table) */
+V9968_HOT uint8_t v9968_read_port_seen(v9968_t *v, uint8_t port, uint8_t value);
 V9968_HOT uint8_t v9968_peek_port(const v9968_t *v, uint8_t port);
 
 static inline bool v9968_irq_pending(const v9968_t *v) {
@@ -203,9 +212,22 @@ uint16_t v9968_border_c15(const v9968_t *v);
 
 /* ---- command engine (v9968_cmd.c) ---- */
 void v9968_cmd_write_reg(v9968_t *v, unsigned reg, uint8_t data);
+/* geo3d's horizontal LINE at once (see v9968_cmd.c); V9968_GEO_LINE_NO
+ * when it does not apply */
+#define V9968_GEO_LINE_NO (~0u)
+V9968_HOT unsigned v9968_geo_line(v9968_t *v, const uint8_t b[11], unsigned budget);
+V9968_HOT unsigned v9968_geo_lrmm(v9968_t *v, const uint8_t b[19], unsigned budget);   /* a one-row LRMM */
+V9968_HOT unsigned v9968_geo_lrmm_row(v9968_t *v, const geo3d_lrmm_t *r, unsigned budget);  /* the same from numbers */
 /* Runs the command engine for up to `budget` clocks of the 85.9MHz engine
  * clock; returns the clocks used (0 when idle or waiting for the CPU). */
 V9968_HOT unsigned v9968_cmd_step(v9968_t *v, unsigned budget);
+/* Tests: run LRMM through the general per-pixel code only (no fast path). */
+extern bool v9968_cmd_reference;
+/* Optional: v9968_cmd_step returns early (between pixels, after at least 32
+ * clocks) once this word differs from its value at the call, so a long
+ * budget does not keep the caller from other work (the firmware watches the
+ * bus event ring's DMA write address). */
+extern const volatile uint32_t *v9968_cmd_watch;
 /* Feeds pending geo3d commands to the idle command engine, then runs it. */
 V9968_HOT unsigned v9968_service(v9968_t *v, unsigned budget);
 static inline bool v9968_cmd_busy(const v9968_t *v) { return v->cmd.state != 0; }
