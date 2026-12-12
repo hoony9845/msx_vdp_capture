@@ -67,10 +67,10 @@ with open(os.path.join(out_dir, f"{P}_bom_jlcpcb.csv"), "w", newline="") as f:
             note = "CUI SJ1-3523N 3.5mm stereo jack, THT - hand-soldered (snout at the right edge)"
         elif refs == ["SW3"]:
             note = ("3-position piano DIP switch, THT, 2.54mm, rows 7.62mm (OTAX KSP03H / SAB NPH03GR) - "
-                    "hand-soldered, keys out of the left edge")
+                    "hand-soldered from the BACK, keys out of the left edge")
         elif refs[0].startswith("SW"):
             note = ("right-angle 7mm THT tact switch (Koreana KLT-1105VE; pins 4.5mm, brackets 7.0mm) - "
-                    "hand-soldered, button at the top edge")
+                    "hand-soldered from the BACK, button at the top edge")
         w.writerow([value, ",".join(refs), fp.split(":")[1], mpn, "", len(refs), note])
 
 # CPL (pick and place) for SMD parts, JLCPCB column names
