@@ -129,7 +129,7 @@ GPIO_NETS = {
     37: "BTN_SHOT", 38: "BTN_REC",
     40: "LED_STAT", 41: "LED_REC", 42: "LED_SD",
     45: "LED_MSX", 46: "LED_V9968", 44: "LED_V9990",      # module's top-left corner
-    43: "DIP_V9968", 31: "DIP_V9990", 30: "DIP_98H",      # VDP select DIP switch
+    30: "DIP_V9968", 31: "DIP_V9990", 43: "DIP_98H",      # VDP select DIP switch
     24: "ADC_SCKI_MCU", 26: "ADC_BCK", 27: "ADC_LRCK", 28: "ADC_DOUT",
 }
 
@@ -232,9 +232,10 @@ comp("SW2", "Switch:SW_Push", "REC", FP_TACT, "KLT-1105VE",
 
 # SW3: VDP select, 3-position piano DIP switch at the top of the left edge
 # (keys out of the side). Switch k = pins k / 7-k; pins 1-3 (edge row) GND, 4-6 the GPIOs
-# (internal pull-ups, ON = low). 1 = V9968, 2 = V9990, 3 = V9968 at 98h.
+# (internal pull-ups, ON = low). Measured on the real board: the number printed on
+# the part is switch 1 = pin 4 (GP30), 3 = pin 6 (GP43). 1 = V9968, 2 = V9990, 3 = V9968 at 98h.
 comp("SW3", "Switch:SW_DIP_x03", "VDP", f"{LIB}:SW_DIP_x03_Piano_NPH", "KSP03H (OTAX) / NPH03GR",
-     {"1": "GND", "2": "GND", "3": "GND", "6": "DIP_V9968", "5": "DIP_V9990", "4": "DIP_98H"},
+     {"1": "GND", "2": "GND", "3": "GND", "4": "DIP_V9968", "5": "DIP_V9990", "6": "DIP_98H"},
      description="VDP select: 1 = V9968, 2 = V9990, 3 = V9968 at 98h (piano DIP switch)")
 
 # Audio input: MSX audio out -> J3 (3.5mm stereo THT jack, tip = L, ring = R,

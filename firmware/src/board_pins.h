@@ -49,10 +49,11 @@
 #define PIN_LED_V9968 46
 #define PIN_LED_V9990 44
 /* VDP select DIP switch SW3 (top left, piano type, to GND, ON = low):
- * 1 = V9968, 2 = V9990, 3 = 98h (V9968 at the MSX VDP's ports) */
-#define PIN_DIP_V9968 43
+ * 1 = V9968, 2 = V9990, 3 = 98h (V9968 at the MSX VDP's ports). The numbers are
+ * the ones printed on the real part: its switch 1 is on GP30, 3 on GP43. */
+#define PIN_DIP_V9968 30
 #define PIN_DIP_V9990 31
-#define PIN_DIP_98H   30
+#define PIN_DIP_98H   43
 
 /* ---- PSRAM on the module (Core2350B B1/B2) ---- */
 #if defined(WAVESHARE_CORE2350B)

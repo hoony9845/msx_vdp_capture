@@ -30,7 +30,7 @@ D0-D7  ─────────► U2 74LVC245 (A→B 고정) ─────
                              └──► U4 AP2112K-3.3 ──► +3V3_SD ──► micro SD (J2)
                                          SPI0: GP32 DAT0, GP33 DAT3/CS, GP34 CLK(33Ω), GP35 CMD, GP36 CD
 SW1 SHOT / SW2 REC (90° 택트) ──► GP37 / GP38 (내부 풀업)
-SW3 VDP 선택 DIP 1 / 2 / 3 ──► GP43 / GP31 / GP30 (내부 풀업, ON = L)
+SW3 VDP 선택 DIP 1 / 2 / 3 ──► GP30 / GP31 / GP43 (내부 풀업, ON = L)
 LED STAT(녹) / REC(적) / SD(황) ◄── GP40 / GP41 / GP42 (470Ω)
 
 MSX 오디오 출력 ──► J3 3.5mm (팁 L, 링 R) ──► 1µF ──► U5 PCM1808 (24비트 ADC, 마스터 256fs)
