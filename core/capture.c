@@ -123,7 +123,7 @@ static CAPTURE_HOT void frame_start(capture_t *c, const snoop_line_t *l) {
     if (c->rec != REC_ON) return;
     if (c->div_count++ % c->fps_div) return;
 
-    c->slot = c->slot_get(c->ctx);
+    c->slot = c->drop_frame ? NULL : c->slot_get(c->ctx);
     if (!c->slot) {
         c->lost++;
         c->lost_total++;

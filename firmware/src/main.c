@@ -84,7 +84,7 @@ static struct { uint32_t n, sum, max; } line_cost[2];
  * USB, LEDs) no time at all. Past the budget the rest
  * of the frame's lines are skipped: the encoder takes rows it was not given
  * as unchanged, so the bottom of that picture stays as it was. */
-#define SHED_BUDGET_PERCENT 100u
+#define SHED_BUDGET_PERCENT 250u
 /* A frame that costs more than its period is no reason to cut it short as
  * long as the queue is not backing up: the frames after it (a video of 24
  * fps changes the picture every 2.5th frame) are cheap and catch up. */
@@ -94,7 +94,14 @@ static struct { uint32_t n, sum, max; } line_cost[2];
  * whole frame period (SCREEN 7 scrolling: 92 us a line) took all of it, and
  * 17% of the frames were lost for want of a slot. */
 #define SHED_LOW_SLOTS 12u
-#define SHED_BUDGET_LOW_PERCENT 75u
+#define SHED_BUDGET_LOW_PERCENT 250u
+/* A frame cut short leaves the rest of its picture as the frame before had it
+ * (a line across a scrolling picture). So it is the frame after a heavy one that
+ * is skipped whole (it repeats the picture, like a frame without a slot), and
+ * the cut above is left for a queue that really overflows. */
+#define DROP_BUDGET_PERCENT 100u
+#define DROP_BUDGET_LOW_PERCENT 75u
+static bool drop_next;
 static uint32_t last_reset[4];      /* diag.h: what the registers held after a watchdog restart */
 static bool last_reset_valid;
 static void print_last_reset(const char *what) {
@@ -137,6 +144,8 @@ static void __not_in_flash_func(line_irq)(void) {
         if (l->line == 0) {
             frame_busy_us = 0;
             shedding = false;
+            cap.drop_frame = drop_next;
+            drop_next = false;
             for (unsigned s = 0; s < 4; s++) frame_st0[s] = cap.prof_us[s];
             frame_lines = 0;
         }
@@ -174,6 +183,8 @@ static void __not_in_flash_func(line_irq)(void) {
             unsigned b = frame_busy_us / 1000u;
             busy_hist[b > 19 ? 19 : b]++;
             unsigned k = shedding;
+            drop_next = shedding || frame_busy_us > (snoop_pal_timing(&snoop) ? 19950u : 16683u) *
+                        (storage_slots_free() < SHED_LOW_SLOTS ? DROP_BUDGET_LOW_PERCENT : DROP_BUDGET_PERCENT) / 100u;
             frame_cls[k].n++;
             frame_cls[k].render += cap.prof_us[1] - frame_st0[1];
             frame_cls[k].encode += cap.prof_us[2] - frame_st0[2];
@@ -300,19 +311,10 @@ static void usb_commands(void) {
                bus_clock_from_slot() ? "CLOCK pin" : "timer (no CLOCK)", (unsigned long)bus_ring_peak(),
                (unsigned long)line_queue.dropped, (unsigned long)cap.lines_missed,
                snoop_pal_timing(&snoop) ? "50Hz" : "60Hz");
-        {
-            uint32_t mx, ov;
-            bus_int_late_stats(&mx, &ov);
-            printf("/INT edges seen late: max %lu clocks (%lu.%lu lines), over a line %lu times\n", (unsigned long)mx,
-                   (unsigned long)(mx / 228u), (unsigned long)(mx % 228u * 10u / 228u), (unsigned long)ov);
-        }
-        printf("last acks (delay, line now, height, INT enable):");
-        for (unsigned k = 0; k < 8; k++)
-            printf(" (%d,%d,%d,%02X)", snoop.ack_ring[k][0], snoop.ack_ring[k][1], snoop.ack_ring[k][2], snoop.ack_ring[k][3]);
-        printf("\nack period (clocks/16; a 313 line frame is 4460, 262 lines 3733):");
+        printf("ack period (clk/16; 313 lines 4460, 262 lines 3733):");
         for (unsigned k = 0; k < 8; k++) printf(" %u", snoop.ack_period[k]);
         printf("\n");
-        printf("resync distance (lines we were ahead(+)/behind(-)): sum %ld, last %d %d %d %d %d %d %d %d\n",
+        printf("resync distance (lines ahead(+)/behind(-)): sum %ld, last %d %d %d %d %d %d %d %d\n",
                (long)snoop.resync_dist_sum, snoop.resync_dist[0], snoop.resync_dist[1], snoop.resync_dist[2],
                snoop.resync_dist[3], snoop.resync_dist[4], snoop.resync_dist[5], snoop.resync_dist[6],
                snoop.resync_dist[7]);

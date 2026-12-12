@@ -98,6 +98,11 @@ struct snoop {
     uint32_t frame;
     uint32_t ack_edge_clk;           /* external chips: edge waiting for its */
     bool     ack_edge_valid;         /* acknowledge */
+    uint32_t inta_clk;               /* last interrupt acknowledge cycle (M1 + IORQ): when a */
+    int32_t  late_min;               /* smallest lateness of the last late_n late edges (clocks) */
+    uint8_t  late_n;
+    bool     edge_late;              /* the pending edge is an interrupt acknowledge: never early, often late */
+    bool     inta_valid;             /* machine has no /INT on the slot, it dates the edge */
 
     /* command engine pacing */
     uint32_t cmd_clk;
@@ -110,8 +115,6 @@ struct snoop {
     uint32_t resyncs, events, int_ignored, acks;
     int32_t resync_dist_sum;         /* diagnostics: lines we were off at each resync */
     int16_t resync_dist[8];          /* the last few (ring) */
-    int16_t ack_ring[8][4];          /* diagnostics, last acks: delay (lines), line at the edge, height, int enable */
-    uint32_t ack_ring_n;
     uint32_t ack_prev_clk;
     uint16_t ack_period[8];          /* diagnostics: clocks between acks, /16 */
 };
@@ -155,6 +158,12 @@ void snoop_advance(snoop_t *s, uint32_t clk);
 /* Falling edge of /INT at `clk` (the VDP's vertical blanking interrupt
  * starts at the end of the last display line). */
 void snoop_int_edge(snoop_t *s, uint32_t clk);
+/* An interrupt acknowledge cycle (IORQ with neither /RD nor /WR) now. Where
+ * the VDP's /INT does not reach the slot (the built-in VDP of some MSX2),
+ * this stands in for the edge: the S#0 read that follows with the frame
+ * flag set (bit 7) is the acknowledge of the frame interrupt taken just
+ * before. */
+static inline void snoop_inta(snoop_t *s) { s->inta_clk = s->now; s->inta_valid = true; }
 
 unsigned snoop_lines_per_frame(const snoop_t *s);
 unsigned snoop_clk_per_line(const snoop_t *s);

@@ -242,18 +242,12 @@ bool bus_in_reset(void) { return in_reset; }
 #define INT_STAMPS 8u
 static volatile uint32_t int_stamp_us[INT_STAMPS];
 static volatile uint32_t int_stamp_head;                /* written by the interrupt */
-static volatile uint32_t int_late_max_clk, int_late_over_line;
 
 static void __not_in_flash_func(int_irq)(void) {
     uint32_t us = timer_hw->timerawl;
     gpio_acknowledge_irq(PIN_INT, GPIO_IRQ_EDGE_FALL);
     int_stamp_us[int_stamp_head & (INT_STAMPS - 1u)] = us;
     int_stamp_head = int_stamp_head + 1u;
-}
-
-void bus_int_late_stats(uint32_t *max_clk, uint32_t *over_line) {
-    *max_clk = int_late_max_clk;
-    *over_line = int_late_over_line;
 }
 
 /* ---- core1 loop ------------------------------------------------------ */
@@ -296,8 +290,6 @@ void __not_in_flash_func(bus_core1_main)(void) {
                 if ((int32_t)age_us < 0) age_us = 0;            /* edge after this pass began */
                 if (age_us > 100000u) age_us = 0;               /* stale (chip switch...) */
                 uint32_t age_clk = (uint32_t)(((uint64_t)age_us * 234589u) >> 16);
-                if (age_clk > int_late_max_clk) int_late_max_clk = age_clk;
-                if (age_clk > SNOOP_CLK_PER_LINE) int_late_over_line++;
                 snoop_int_edge(&snoop, now - age_clk);
                 int_tail++;
             }
@@ -332,6 +324,8 @@ void __not_in_flash_func(bus_core1_main)(void) {
                 } else if (wr && (int)port == ctrl_port) {
                     ctrl_command = data;
                 }
+            } else if (!rd) {                   /* rd == wr == false: /RD and /WR both high */
+                snoop_inta(&snoop);             /* interrupt acknowledge (M1 + IORQ) */
             }
             tail = (tail + 1u) & (RING_WORDS - 1u);
         }

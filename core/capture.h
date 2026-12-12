@@ -74,6 +74,7 @@ typedef struct {
     /* video */
     volatile uint8_t rec;            /* REC_* */
     volatile bool force_key;         /* next encoded frame is a key frame */
+    bool drop_frame;                 /* skip the next frame whole (counted as lost, the picture repeats) */
     volatile uint32_t rec_audio_start, rec_audio_end;   /* audio of the recording */
     videnc_t *enc;
     uint8_t  *enc_prev;              /* VIDENC_MAX_W * VIDENC_MAX_H */

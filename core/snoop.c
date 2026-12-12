@@ -226,15 +226,8 @@ static void acknowledged(snoop_t *s) {
     s->ack_edge_valid = false;
     if ((uint32_t)(s->now - s->ack_edge_clk) > SNOOP_ACK_WINDOW_LINES * snoop_clk_per_line(s)) return;
     if (!frame_int_enabled(s)) return;
-    {
-        int16_t *r = s->ack_ring[s->ack_ring_n++ & 7];
-        r[0] = (int16_t)((s->now - s->ack_edge_clk) / snoop_clk_per_line(s));
-        r[1] = (int16_t)s->line;
-        r[2] = (int16_t)snoop_height(s);
-        s->ack_period[s->ack_ring_n & 7] = (uint16_t)((s->ack_edge_clk - s->ack_prev_clk) / 16u);
-        s->ack_prev_clk = s->ack_edge_clk;
-        r[3] = is_gfx(s) ? (int16_t)s->gfx.regs[V9990_R_INT_ENABLE] : 0;
-    }
+    s->ack_period[s->acks & 7] = (uint16_t)((s->ack_edge_clk - s->ack_prev_clk) / 16u);
+    s->ack_prev_clk = s->ack_edge_clk;
     s->acks++;
     frame_edge(s, s->ack_edge_clk);
 }
@@ -256,7 +249,15 @@ SNOOP_HOT void snoop_io(snoop_t *s, unsigned port, bool read, uint8_t data) {
     v9968_t *v = &s->vdp;
     port &= s->chip == SNOOP_CHIP_V9968 ? 7 : 3;
     if (read) {
-        if (s->chip == SNOOP_CHIP_V9968 && port == 1 && v->regs[15] == 0) acknowledged(s);
+        if (s->chip == SNOOP_CHIP_V9968 && port == 1 && v->regs[15] == 0) {
+            if (!s->ack_edge_valid && (data & 0x80) && s->inta_valid) {
+                s->ack_edge_clk = s->inta_clk;      /* no /INT edge seen: the interrupt taken */
+                s->ack_edge_valid = true;
+                s->edge_late = true;
+            }
+            s->inta_valid = false;
+            acknowledged(s);
+        }
         (void)v9968_read_port(v, (uint8_t)port);
         return;
     }
@@ -329,8 +330,10 @@ SNOOP_HOT void snoop_int_edge(snoop_t *s, uint32_t clk) {
         if (s->ack_edge_valid) s->int_ignored++;
         s->ack_edge_clk = clk;
         s->ack_edge_valid = true;
+        s->edge_late = false;
         return;
     }
+    s->edge_late = false;
     frame_edge(s, clk);
 }
 
@@ -365,6 +368,31 @@ static SNOOP_HOT void frame_edge(snoop_t *s, uint32_t clk) {
     while (dist < -(int)total / 2) dist += (int)total;
     bool near = dist >= -SYNC_WINDOW_LINES && dist <= SYNC_WINDOW_LINES;
 
+    if (s->locked && s->edge_late) {
+        /* An interrupt acknowledge is never earlier than the vertical
+         * blanking, but a game that disables interrupts for a while makes it
+         * late by several lines. Following those would move the frame (and
+         * every split of the screen) from frame to frame: only an edge
+         * earlier than the predicted one moves the phase. A later one is
+         * dropped, but the least late of 16 of them moves the phase later by
+         * half of it, so a phase that really moved (a timer that runs fast,
+         * a new frame length) is found again in a few steps. */
+        int dl = (int)s->line - (int)h;
+        while (dl > (int)total / 2) dl -= (int)total;
+        while (dl < -(int)total / 2) dl += (int)total;
+        int32_t late = (int32_t)(clk - (s->line_clk - (uint32_t)(dl * (int)cpl)));
+        if (late > 0) {
+            if (s->late_n == 0 || late < s->late_min) s->late_min = late;
+            if (++s->late_n >= 16) {
+                s->line_clk += (uint32_t)(s->late_min / 2);
+                s->late_n = 0;
+            }
+            s->cand_valid = false;
+            s->frames_unsynced = 0;
+            return;
+        }
+        if (near) s->late_n = 0;        /* taken below; a stray early one (another interrupt) is not */
+    }
     if (s->locked && !near) {
         /* a line interrupt (IE1), another device on /INT, or real drift:
          * only follow it if the next edge comes exactly one frame later */
