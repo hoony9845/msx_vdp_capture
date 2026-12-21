@@ -269,15 +269,16 @@ openMSX 16 설치는 msx_v9990의 `tools/compare/openmsx_env.sh` 머리말 참�
 
 *Photo is rev 0.5. On rev 0.6 the switches (SW1–SW3) are mounted on the back and the VDP LEDs form a vertical column ([hardware/](hardware/README.md)).*
 
-A cartridge for MSX1 / MSX2 / MSX2+ / turbo R that **saves what is running on screen as PNG screenshots or AVI video (with sound) on a microSD card**.
+A cartridge for MSX1 / MSX2 / MSX2+ / turbo R that **saves what is running on screen as PNG screenshots or AVI video (with sound) on a microSD card**. It needs no video cable and no capture card.
 Two buttons (SHOT, REC) and the status LEDs are on the top edge (the buttons are on the back side on rev 0.6), the VDP-select DIP switch is on the left edge, and the audio input jack is on the right edge.
 
 The MSX slot carries no video signal. So the cartridge **snoops** the I/O the CPU sends to the VDP ports (98h–9Bh), re-creates the MSX's VDP
 (V9958-compatible, including V9938/TMS9918) inside the RP2350, and draws each line with the registers that were in effect when that line was displayed.
-It never drives the bus. Details: [docs/hardware.md](docs/hardware.md) (Korean).
+It never drives the bus, and raster splits and palette tricks come out right because every line is drawn with the registers active at that moment.
+Sound comes from the 3.5 mm AUDIO IN jack through a PCM1808 ADC, so everything the MSX plays (PSG, SCC, FM, PCM) is captured. Details: [docs/hardware.md](docs/hardware.md) (Korean).
 
 **External VDPs** are captured the same way: **V9968 + geo3d** (HRA! V9968 cartridge, ports 88h–8Fh) and **V9990** (GFX9000 / PowerGraph, 60h–6Fh).
-The **VDP-select DIP switch** picks one chip. See [docs/external_vdp.md](docs/external_vdp.md) (Korean).
+A **3-position DIP switch**, or a line in `CAPTURE.INI`, picks one chip. See [docs/external_vdp.md](docs/external_vdp.md) (Korean).
 
 - Board: **Waveshare Core2350B B1/B2** (RP2350B, PSRAM version required). Reference design: msx_v9990 `fab_core2350b`
 - Cartridge PCB (KiCad 8, with JLCPCB-ready Gerbers): [hardware/](hardware/README.md)
@@ -389,8 +390,12 @@ PCB: see [hardware/README.md](hardware/README.md) (generate with `hardware/build
 
 Verified on real hardware: built-in VDP (DIP 3) on an MSX2, screenshots, 60 fps recording without lost frames, sound (46.88 kHz, same length as video),
 external V9990 (Chase H.Q.) and external V9968 + geo3d (Night Raven). Dot-exact against openMSX in end-to-end tests.
-Not yet verified: selecting the external chips with DIP switches 1/2 on real hardware (only the LED indication was checked), and 512-dot screens at full speed
-(SCREEN 7 vertical scrolling costs 92 µs per line against the 63 µs budget: no frames lost, but the bottom ~24% of each frame is skipped).
+In my tests, 60 fps game recordings ran without lost frames.
+Still open:
+- Heavy 512-dot screens, such as SCREEN 7 vertical scrolling, are too slow at full speed (92 µs per line against the 63 µs budget): no frames are lost, but the bottom ~24% of each frame is skipped.
+- Choosing the external chips with DIP switches 1/2 is not verified on real hardware (only the LED indication was checked).
+- The AVI files don't play in the Windows default player; ffmpeg plays them, and the Windows converter above makes MP4.
+
 The full test table and to-do list are in the Korean section above.
 
 ## License
