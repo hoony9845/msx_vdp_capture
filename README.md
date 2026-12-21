@@ -245,6 +245,12 @@ openMSX 16 설치는 msx_v9990의 `tools/compare/openmsx_env.sh` 머리말 참�
 7. 게임 중에 CLOCK 핀이 `timer (no CLOCK)`로 떨어지는 일이 있다(Chase H.Q. 일부 녹화). 원인은 모른다. 줄 간격은 그동안 마이크로초 타이머로 센다
 8. V9968 행 읽기(`53f874a`)가 SCREEN 7 스크롤에 주는 효과, 그 뒤 G5/G6 전용 빠른 경로
 
+## 라이선스
+
+저장소는 MIT([LICENSE](LICENSE)), `hardware/`는 CERN-OHL-P v2([hardware/LICENSE](hardware/LICENSE))다.
+단 V9968 코어(`core/v9968*.c/.h`)는 HRA! V9968 RTL의 조건을 따르며 **비상업 조항**이 있다: 카트리지를 판매하거나 상업 제품·활동에 쓰려면
+저작권자의 서면 허락이 필요하다. geo3d는 MIT(Alex Moncks), FatFs는 자체 라이선스다. 자세한 내용은 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
 ## 참고
 
 - msx_v9990 (같이 진행 중인 프로젝트): VDP 코어, Core2350B 풋프린트, PCB 생성 파이프라인
@@ -386,6 +392,13 @@ external V9990 (Chase H.Q.) and external V9968 + geo3d (Night Raven). Dot-exact 
 Not yet verified: selecting the external chips with DIP switches 1/2 on real hardware (only the LED indication was checked), and 512-dot screens at full speed
 (SCREEN 7 vertical scrolling costs 92 µs per line against the 63 µs budget: no frames lost, but the bottom ~24% of each frame is skipped).
 The full test table and to-do list are in the Korean section above.
+
+## License
+
+The repository is MIT ([LICENSE](LICENSE)); `hardware/` is CERN-OHL-P v2 ([hardware/LICENSE](hardware/LICENSE)).
+The exception is the V9968 core (`core/v9968*.c/.h`), which follows HRA!'s V9968 RTL and carries its **non-commercial clause**: selling the cartridge
+or using it in a commercial product or activity needs the copyright holder's written permission. geo3d is MIT (Alex Moncks); FatFs has its own licence.
+See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## References
 
